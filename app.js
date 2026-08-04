@@ -131,6 +131,9 @@ document.addEventListener('DOMContentLoaded', () => {
     checkSavedSession();
     setupEventListeners();
     updateDemoBanner();
+    
+    // Запуск фоновой проверки смены каждые 10 секунд
+    setInterval(checkSessionExpiry, 10000);
 });
 
 // Настройка звукового переключателя
@@ -213,15 +216,95 @@ function updateDemoBanner() {
     }
 }
 
-// Проверка сессии
+// --- КОНТРОЛЬ СМЕНЫ И СЕССИИ (9:00 и 21:00) ---
+function getShiftId(timestamp) {
+    const date = new Date(timestamp);
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    const hours = date.getHours();
+    
+    if (hours < 9) {
+        // Смена началась в 21:00 предыдущего дня
+        const prevDate = new Date(timestamp - 24 * 60 * 60 * 1000);
+        const pYear = prevDate.getFullYear();
+        const pMonth = String(prevDate.getMonth() + 1).padStart(2, '0');
+        const pDay = String(prevDate.getDate()).padStart(2, '0');
+        return `${pYear}-${pMonth}-${pDay}_21:00`;
+    } else if (hours >= 9 && hours < 21) {
+        // Смена началась в 09:00 сегодняшнего дня
+        return `${year}-${month}-${day}_09:00`;
+    } else {
+        // Смена началась в 21:00 сегодняшнего дня
+        return `${year}-${month}-${day}_21:00`;
+    }
+}
+
+// Проверка сессии при запуске
 function checkSavedSession() {
     const savedUser = localStorage.getItem('warehouse_user');
     if (savedUser) {
-        currentUser = JSON.parse(savedUser);
-        showScreen('zoneScreen');
-        updateUserUI();
-        loadDynamicConfig();
+        try {
+            const user = JSON.parse(savedUser);
+            if (user && user.loginTime) {
+                const loginShift = getShiftId(user.loginTime);
+                const currentShift = getShiftId(Date.now());
+                
+                if (loginShift === currentShift) {
+                    currentUser = user;
+                    showScreen('zoneScreen');
+                    updateUserUI();
+                    loadDynamicConfig();
+                    return;
+                }
+            }
+        } catch (e) {
+            console.error('Ошибка проверки сохраненной сессии:', e);
+        }
+        // Если сессия невалидна или просрочена по смене
+        localStorage.removeItem('warehouse_user');
     }
+}
+
+// Фоновая проверка истечения смены
+function checkSessionExpiry() {
+    if (!currentUser) return;
+    
+    if (currentUser.loginTime) {
+        const loginShift = getShiftId(currentUser.loginTime);
+        const currentShift = getShiftId(Date.now());
+        
+        if (loginShift !== currentShift) {
+            forceLogoutDueToShiftChange();
+        }
+    }
+}
+
+// Принудительный разлогин при смене смен
+function forceLogoutDueToShiftChange() {
+    localStorage.removeItem('warehouse_user');
+    currentUser = null;
+    currentZone = null;
+    selectedProblem = null;
+    addedItems = [];
+    pendingSubmitAction = null;
+    
+    // Закрываем модальное окно подтверждения
+    closeConfirmModal();
+    
+    // Сбрасываем форму сбора/сканирования
+    resetLoggingForm();
+    
+    // Очищаем форму авторизации
+    const idInput = document.getElementById('employeeId');
+    if (idInput) idInput.value = '';
+    
+    const errorEl = document.getElementById('authError');
+    if (errorEl) errorEl.textContent = 'Смена завершилась. Пожалуйста, выполните повторный вход.';
+    
+    showScreen('authScreen');
+    playSound('error');
+    alert('Смена завершилась. Пожалуйста, выполните повторный вход в систему.');
 }
 
 // Переключение экранов
@@ -1019,8 +1102,8 @@ function handleLogin(e) {
 
             const user = mockUsers[id];
             if (user) {
-                currentUser = user;
-                localStorage.setItem('warehouse_user', JSON.stringify(user));
+                currentUser = { ...user, loginTime: Date.now() };
+                localStorage.setItem('warehouse_user', JSON.stringify(currentUser));
                 playSound('success');
                 showScreen('zoneScreen');
                 updateUserUI();
@@ -1051,7 +1134,8 @@ function handleLogin(e) {
                         id: id,
                         name: data.name,
                         role: data.role,
-                        shift: data.shift || ""
+                        shift: data.shift || "",
+                        loginTime: Date.now()
                     };
                     localStorage.setItem('warehouse_user', JSON.stringify(currentUser));
                     playSound('success');
@@ -1357,93 +1441,87 @@ function submitRecord(actionName, isConfirmed = false) {
     toggleFormControls(true);
 
     if (currentZone === 'Позаказная') {
-        // Отправка нескольких записей (позаказка)
-        const promises = addedItems.map(item => {
-            const recordData = {
-                employeeId: currentUser.id,
-                employeeName: currentUser.name,
-                zone: currentZone,
-                inputType: inputType,
-                barcode: item.barcode,
-                boxCode: boxCode,
-                orderId: item.orderId,
-                problem: selectedProblem,
-                qty: item.qty,
-                action: actionName
-            };
+        // Подготавливаем записи для отправки
+        const recordsToSave = addedItems.map(item => ({
+            employeeId: currentUser.id,
+            employeeName: currentUser.name,
+            employeeShift: currentUser.shift || "",
+            zone: currentZone,
+            inputType: inputType,
+            barcode: item.barcode,
+            problem: selectedProblem,
+            qty: item.qty,
+            actionTaken: actionName,
+            boxCode: boxCode,
+            orderId: item.orderId
+        }));
 
-            if (CONFIG.isDemoMode) {
-                return new Promise(resolve => {
-                    setTimeout(() => {
-                        const localLogs = JSON.parse(localStorage.getItem('demo_logs') || '[]');
-                        const newLog = {
-                            timestamp: new Date().toLocaleString('ru-RU'),
-                            barcode: item.barcode,
-                            inputType: recordData.inputType,
-                            problem: selectedProblem,
-                            qty: item.qty,
-                            action: actionName,
-                            boxCode: boxCode,
-                            orderId: item.orderId
-                        };
-                        localLogs.unshift(newLog);
-                        localStorage.setItem('demo_logs', JSON.stringify(localLogs.slice(0, 50)));
-                        resolve({ success: true });
-                    }, 150);
+        if (CONFIG.isDemoMode) {
+            setTimeout(() => {
+                const localLogs = JSON.parse(localStorage.getItem('demo_logs') || '[]');
+                recordsToSave.forEach(rec => {
+                    localLogs.unshift({
+                        timestamp: new Date().toLocaleString('ru-RU'),
+                        barcode: rec.barcode,
+                        inputType: rec.inputType,
+                        problem: rec.problem,
+                        qty: rec.qty,
+                        action: rec.actionTaken,
+                        boxCode: rec.boxCode,
+                        orderId: rec.orderId
+                    });
                 });
-            } else {
-                return fetch(CONFIG.apiHostUrl, {
-                    method: 'POST',
-                    mode: 'cors',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: new URLSearchParams({
-                        action: 'addRecord',
-                        employeeId: recordData.employeeId,
-                        employeeName: recordData.employeeName,
-                        employeeShift: currentUser.shift || "",
-                        zone: recordData.zone,
-                        inputType: recordData.inputType,
-                        barcode: recordData.barcode,
-                        problem: recordData.problem,
-                        qty: recordData.qty,
-                        actionTaken: recordData.action,
-                        boxCode: recordData.boxCode,
-                        orderId: recordData.orderId
-                    })
-                }).then(response => response.json());
-            }
-        });
+                localStorage.setItem('demo_logs', JSON.stringify(localLogs.slice(0, 50)));
 
-        Promise.all(promises)
-            .then(results => {
                 toggleFormControls(false);
-                const allSuccess = results.every(r => r.success);
-                if (allSuccess) {
+                playSound('success');
+                updateStatus('Все записи успешно сохранены (Демо-режим)', 'success');
+                addedItems = [];
+                renderAddedItemsList();
+                resetFormAfterSubmit();
+                setTimeout(() => loadHistory(), 200);
+            }, 300);
+        } else {
+            // Отправляем одной пакетной операцией (addRecords)
+            fetch(CONFIG.apiHostUrl, {
+                method: 'POST',
+                mode: 'cors',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({
+                    action: 'addRecords',
+                    employeeId: currentUser.id,
+                    employeeName: currentUser.name,
+                    recordsJson: JSON.stringify(recordsToSave)
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                toggleFormControls(false);
+                if (data.success) {
                     playSound('success');
                     updateStatus('Все записи успешно сохранены в Google Sheets!', 'success');
-
-                    // Очищаем добавленные во временный список товары
                     addedItems = [];
                     renderAddedItemsList();
-
                     resetFormAfterSubmit();
-                    loadHistory();
+                    setTimeout(() => loadHistory(), 200);
                 } else {
                     playSound('error');
-                    updateStatus('Часть записей не удалось сохранить.', 'error');
+                    updateStatus(data.message || 'Ошибка сохранения', 'error');
                 }
             })
             .catch(err => {
                 toggleFormControls(false);
                 playSound('error');
                 updateStatus('Ошибка сети при отправке записей.', 'error');
-                console.error('Ошибка записи:', err);
+                console.error('Ошибка записи (Позаказная):', err);
             });
+        }
     } else {
-        // Обычная отправка (остальные зоны)
+        // Обычная отправка (Потоварка, Отгрузка и др.)
         const recordData = {
             employeeId: currentUser.id,
             employeeName: currentUser.name,
+            employeeShift: currentUser.shift || "",
             zone: currentZone,
             inputType: inputType,
             barcode: barcode,
@@ -1452,7 +1530,7 @@ function submitRecord(actionName, isConfirmed = false) {
             gmNumber: gmNumber,
             problem: selectedProblem,
             qty: qty,
-            action: actionName
+            actionTaken: actionName
         };
 
         if (CONFIG.isDemoMode) {
@@ -1476,29 +1554,31 @@ function submitRecord(actionName, isConfirmed = false) {
                 updateStatus('Успешно сохранено (Демо-режим)', 'success');
                 toggleFormControls(false);
                 resetFormAfterSubmit();
-                loadHistory();
-            }, 600);
+                setTimeout(() => loadHistory(), 200);
+            }, 300);
         } else {
-            fetch(CONFIG.apiHostUrl, {
-                method: 'POST',
-                mode: 'cors',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: new URLSearchParams({
-                    action: 'addRecord',
-                    employeeId: recordData.employeeId,
-                    employeeName: recordData.employeeName,
-                    employeeShift: currentUser.shift || "",
-                    zone: recordData.zone,
-                    inputType: recordData.inputType,
-                    barcode: recordData.barcode,
-                    problem: recordData.problem,
-                    qty: recordData.qty,
-                    actionTaken: recordData.action,
-                    boxCode: recordData.boxCode,
-                    orderId: recordData.orderId,
-                    gmNumber: recordData.gmNumber
+            // Отправка запроса с повторной попыткой при случайном сбое сети
+            const sendRequest = (retries = 1) => {
+                fetch(CONFIG.apiHostUrl, {
+                    method: 'POST',
+                    mode: 'cors',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({
+                        action: 'addRecord',
+                        employeeId: recordData.employeeId,
+                        employeeName: recordData.employeeName,
+                        employeeShift: recordData.employeeShift,
+                        zone: recordData.zone,
+                        inputType: recordData.inputType,
+                        barcode: recordData.barcode,
+                        problem: recordData.problem,
+                        qty: recordData.qty,
+                        actionTaken: recordData.actionTaken,
+                        boxCode: recordData.boxCode,
+                        orderId: recordData.orderId,
+                        gmNumber: recordData.gmNumber
+                    })
                 })
-            })
                 .then(response => response.json())
                 .then(data => {
                     toggleFormControls(false);
@@ -1506,18 +1586,26 @@ function submitRecord(actionName, isConfirmed = false) {
                         playSound('success');
                         updateStatus('Запись успешно отправлена в Google Sheets!', 'success');
                         resetFormAfterSubmit();
-                        loadHistory();
+                        setTimeout(() => loadHistory(), 200);
                     } else {
                         playSound('error');
                         updateStatus(data.message || 'Ошибка сохранения', 'error');
                     }
                 })
                 .catch(err => {
-                    toggleFormControls(false);
-                    playSound('error');
-                    updateStatus(' Ошибка подключения к серверу', 'error');
-                    console.error('Ошибка записи:', err);
+                    if (retries > 0) {
+                        console.warn('Повторная попытка отправки...');
+                        setTimeout(() => sendRequest(retries - 1), 1000);
+                    } else {
+                        toggleFormControls(false);
+                        playSound('error');
+                        updateStatus('Ошибка сети при отправке записей.', 'error');
+                        console.error('Ошибка записи:', err);
+                    }
                 });
+            };
+
+            sendRequest(1);
         }
     }
 }

@@ -28,20 +28,20 @@ function doPost(e) {
 
 // Универсальный обработчик запросов с поддержкой CORS
 function handleRequest(e) {
-  var parameter = e.parameter;
+  var parameter = e.parameter || {};
   var action = parameter.action;
   var response = { success: false, message: "Действие не указано" };
 
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
 
-    // Автоматическая инициализация структуры при первом запросе, если листов нет
+    // Автоматическая инициализация структуры при необходимости
     autoSetupIfNeeded(ss);
 
     if (action === "login") {
       var employeeId = parameter.employeeId;
       var empSheet = ss.getSheetByName("Employees");
-      var empData = empSheet.getDataRange().getValues();
+      var empData = empSheet ? empSheet.getDataRange().getValues() : [];
 
       var foundUser = null;
       for (var i = 1; i < empData.length; i++) {
@@ -69,7 +69,7 @@ function handleRequest(e) {
 
     } else if (action === "getConfig") {
       var configSheet = ss.getSheetByName("Config");
-      var configData = configSheet.getDataRange().getValues();
+      var configData = configSheet ? configSheet.getDataRange().getValues() : [];
 
       var problems = [];
       var actions = [];
@@ -85,61 +85,122 @@ function handleRequest(e) {
         actions: actions
       };
 
-    } else if (action === "addRecord") {
-      var logSheet = ss.getSheetByName("Log");
+    } else if (action === "addRecord" || action === "addRecords") {
+      var lock = LockService.getScriptLock();
+      var lockSuccess = false;
+      try {
+        lockSuccess = lock.waitLock(10000); // 10 секунд таймаут ожидания блокировки
+      } catch (err) {
+        lockSuccess = false;
+      }
 
-      var timestamp = new Date();
-      var dateStr = Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "dd.MM.yyyy");
-      var timeStr = Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "HH:mm:ss");
+      if (!lockSuccess) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          message: "Сервер временно занят другой записью. Повторите попытку."
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
 
-      var hour = Number(Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "H"));
-      var dayNight = (hour >= 9 && hour < 21) ? "День" : "Ночь";
+      try {
+        var logSheet = ss.getSheetByName("Log");
+        var timestamp = new Date();
+        var dateStr = Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "dd.MM.yyyy");
+        var timeStr = Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "HH:mm:ss");
 
-      logSheet.appendRow([
-        dateStr,                       // A: Дата операции
-        timeStr,                       // B: Время операции
-        dayNight,                      // C: День/Ночь
-        parameter.employeeId,          // D: ID Сотрудника
-        parameter.employeeShift || "",  // E: Смена
-        parameter.employeeName,        // F: ФИО сотрудника
-        parameter.zone,                // G: Зона склада
-        parameter.inputType,           // H: Тип ввода
-        parameter.barcode,             // I: Штрих-код
-        parameter.boxCode || "",       // J: Короб
-        parameter.orderId || "",       // K: Номер заказа
-        parameter.gmNumber || "",      // L: Номер ГМ
-        parameter.problem,             // M: Проблема
-        Number(parameter.qty || 1),    // N: Количество
-        "",                            // O: Описание (для python)
-        "",                            // P: Цена (для python)
-        "",                            // Q: Сумма (для python)
-        parameter.actionTaken          // R: Принятое решение
-      ]);
+        var hour = Number(Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "H"));
+        var dayNight = (hour >= 9 && hour < 21) ? "День" : "Ночь";
 
-      response = { success: true, message: "Запись успешно добавлена" };
+        if (action === "addRecords" && parameter.recordsJson) {
+          var records = JSON.parse(parameter.recordsJson);
+          var rows = [];
+          for (var r = 0; r < records.length; r++) {
+            var rec = records[r];
+            rows.push([
+              dateStr,
+              timeStr,
+              dayNight,
+              rec.employeeId || parameter.employeeId,
+              rec.employeeShift || parameter.employeeShift || "",
+              rec.employeeName || parameter.employeeName,
+              rec.zone || parameter.zone,
+              rec.inputType || parameter.inputType,
+              rec.barcode || "",
+              rec.boxCode || "",
+              rec.orderId || "",
+              rec.gmNumber || "",
+              rec.problem || "",
+              Number(rec.qty || 1),
+              "",
+              "",
+              "",
+              rec.actionTaken || rec.action || ""
+            ]);
+          }
+          if (rows.length > 0) {
+            var lastRow = logSheet.getLastRow();
+            logSheet.getRange(lastRow + 1, 1, rows.length, 18).setValues(rows);
+          }
+          response = { success: true, message: "Записи успешно добавлены" };
+        } else {
+          logSheet.appendRow([
+            dateStr,                       // A: Дата операции
+            timeStr,                       // B: Время операции
+            dayNight,                      // C: День/Ночь
+            parameter.employeeId,          // D: ID Сотрудника
+            parameter.employeeShift || "",  // E: Смена
+            parameter.employeeName,        // F: ФИО сотрудника
+            parameter.zone,                // G: Зона склада
+            parameter.inputType,           // H: Тип ввода
+            parameter.barcode,             // I: Штрих-код
+            parameter.boxCode || "",       // J: Короб
+            parameter.orderId || "",       // K: Номер заказа
+            parameter.gmNumber || "",      // L: Номер ГМ
+            parameter.problem,             // M: Проблема
+            Number(parameter.qty || 1),    // N: Количество
+            "",                            // O: Описание (для python)
+            "",                            // P: Цена (для python)
+            "",                            // Q: Сумма (для python)
+            parameter.actionTaken          // R: Принятое решение
+          ]);
+          response = { success: true, message: "Запись успешно добавлена" };
+        }
+        SpreadsheetApp.flush();
+      } finally {
+        lock.releaseLock();
+      }
 
     } else if (action === "getHistory") {
       var logSheet = ss.getSheetByName("Log");
-      var logData = logSheet.getDataRange().getValues();
+      var lastRow = logSheet ? logSheet.getLastRow() : 0;
       var employeeId = parameter.employeeId;
       var userLogs = [];
 
-      // Считываем последние 50 записей с конца (исключая заголовок)
-      for (var i = logData.length - 1; i >= 1; i--) {
-        if (String(logData[i][3]) === String(employeeId)) {
-          userLogs.push({
-            timestamp: logData[i][0] + " " + logData[i][1],
-            barcode: logData[i][8],
-            inputType: logData[i][7],
-            problem: logData[i][12],
-            qty: logData[i][13],
-            action: logData[i][17],
-            boxCode: logData[i][9] || "",
-            orderId: logData[i][10] || "",
-            gmNumber: logData[i][11] || ""
-          });
+      if (lastRow > 1) {
+        // Зачитываем только последние 500 строк таблицы с конца
+        var maxRowsToRead = 500;
+        var startRow = Math.max(2, lastRow - maxRowsToRead + 1);
+        var numRows = lastRow - startRow + 1;
+
+        var logRange = logSheet.getRange(startRow, 1, numRows, 18);
+        var logData = logRange.getValues();
+
+        // Считываем записи с конца к началу
+        for (var i = logData.length - 1; i >= 0; i--) {
+          if (String(logData[i][3]).trim() === String(employeeId).trim()) {
+            userLogs.push({
+              timestamp: logData[i][0] + " " + logData[i][1],
+              barcode: logData[i][8],
+              inputType: logData[i][7],
+              problem: logData[i][12],
+              qty: logData[i][13],
+              action: logData[i][17],
+              boxCode: logData[i][9] || "",
+              orderId: logData[i][10] || "",
+              gmNumber: logData[i][11] || ""
+            });
+          }
+          if (userLogs.length >= 20) break; // Возвращаем последние 20 записей сотрудника
         }
-        if (userLogs.length >= 20) break; // Возвращаем последние 20 записей сотрудника
       }
 
       response = {
@@ -159,7 +220,7 @@ function handleRequest(e) {
 
 // Функция автоматической настройки структуры таблицы
 function autoSetupIfNeeded(ss) {
-  if (!ss.getSheetByName("Employees") || !ss.getSheetByName("Log") || !ss.getSheetByName("Config")) {
+  if (!ss.getSheetByName("Log")) {
     setupSheet();
   }
 }
