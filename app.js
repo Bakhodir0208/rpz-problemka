@@ -1557,8 +1557,8 @@ function submitRecord(actionName, isConfirmed = false) {
                 setTimeout(() => loadHistory(), 200);
             }, 300);
         } else {
-            // Отправка запроса с повторной попыткой при случайном сбое сети
-            const sendRequest = (retries = 1) => {
+            // Отправка запроса с повторной попыткой при случайном сбое сети или временной занятости
+            const sendRequest = (retries = 2) => {
                 fetch(CONFIG.apiHostUrl, {
                     method: 'POST',
                     mode: 'cors',
@@ -1581,13 +1581,17 @@ function submitRecord(actionName, isConfirmed = false) {
                 })
                 .then(response => response.json())
                 .then(data => {
-                    toggleFormControls(false);
                     if (data.success) {
+                        toggleFormControls(false);
                         playSound('success');
                         updateStatus('Запись успешно отправлена в Google Sheets!', 'success');
                         resetFormAfterSubmit();
                         setTimeout(() => loadHistory(), 200);
+                    } else if (retries > 0) {
+                        console.warn('Сервер ответил с ошибкой, повтор...', data.message);
+                        setTimeout(() => sendRequest(retries - 1), 600);
                     } else {
+                        toggleFormControls(false);
                         playSound('error');
                         updateStatus(data.message || 'Ошибка сохранения', 'error');
                     }
@@ -1595,7 +1599,7 @@ function submitRecord(actionName, isConfirmed = false) {
                 .catch(err => {
                     if (retries > 0) {
                         console.warn('Повторная попытка отправки...');
-                        setTimeout(() => sendRequest(retries - 1), 1000);
+                        setTimeout(() => sendRequest(retries - 1), 800);
                     } else {
                         toggleFormControls(false);
                         playSound('error');
@@ -1605,7 +1609,7 @@ function submitRecord(actionName, isConfirmed = false) {
                 });
             };
 
-            sendRequest(1);
+            sendRequest(2);
         }
     }
 }

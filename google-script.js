@@ -86,87 +86,68 @@ function handleRequest(e) {
       };
 
     } else if (action === "addRecord" || action === "addRecords") {
-      var lock = LockService.getScriptLock();
-      var lockSuccess = false;
-      try {
-        lockSuccess = lock.waitLock(10000); // 10 секунд таймаут ожидания блокировки
-      } catch (err) {
-        lockSuccess = false;
-      }
+      var logSheet = ss.getSheetByName("Log");
+      var timestamp = new Date();
+      var dateStr = Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "dd.MM.yyyy");
+      var timeStr = Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "HH:mm:ss");
 
-      if (!lockSuccess) {
-        return ContentService.createTextOutput(JSON.stringify({
-          success: false,
-          message: "Сервер временно занят другой записью. Повторите попытку."
-        })).setMimeType(ContentService.MimeType.JSON);
-      }
+      var hour = Number(Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "H"));
+      var dayNight = (hour >= 9 && hour < 21) ? "День" : "Ночь";
 
-      try {
-        var logSheet = ss.getSheetByName("Log");
-        var timestamp = new Date();
-        var dateStr = Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "dd.MM.yyyy");
-        var timeStr = Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "HH:mm:ss");
-
-        var hour = Number(Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "H"));
-        var dayNight = (hour >= 9 && hour < 21) ? "День" : "Ночь";
-
-        if (action === "addRecords" && parameter.recordsJson) {
-          var records = JSON.parse(parameter.recordsJson);
-          var rows = [];
-          for (var r = 0; r < records.length; r++) {
-            var rec = records[r];
-            rows.push([
-              dateStr,
-              timeStr,
-              dayNight,
-              rec.employeeId || parameter.employeeId,
-              rec.employeeShift || parameter.employeeShift || "",
-              rec.employeeName || parameter.employeeName,
-              rec.zone || parameter.zone,
-              rec.inputType || parameter.inputType,
-              rec.barcode || "",
-              rec.boxCode || "",
-              rec.orderId || "",
-              rec.gmNumber || "",
-              rec.problem || "",
-              Number(rec.qty || 1),
-              "",
-              "",
-              "",
-              rec.actionTaken || rec.action || ""
-            ]);
-          }
-          if (rows.length > 0) {
-            var lastRow = logSheet.getLastRow();
-            logSheet.getRange(lastRow + 1, 1, rows.length, 18).setValues(rows);
-          }
-          response = { success: true, message: "Записи успешно добавлены" };
-        } else {
-          logSheet.appendRow([
-            dateStr,                       // A: Дата операции
-            timeStr,                       // B: Время операции
-            dayNight,                      // C: День/Ночь
-            parameter.employeeId,          // D: ID Сотрудника
-            parameter.employeeShift || "",  // E: Смена
-            parameter.employeeName,        // F: ФИО сотрудника
-            parameter.zone,                // G: Зона склада
-            parameter.inputType,           // H: Тип ввода
-            parameter.barcode,             // I: Штрих-код
-            parameter.boxCode || "",       // J: Короб
-            parameter.orderId || "",       // K: Номер заказа
-            parameter.gmNumber || "",      // L: Номер ГМ
-            parameter.problem,             // M: Проблема
-            Number(parameter.qty || 1),    // N: Количество
-            "",                            // O: Описание (для python)
-            "",                            // P: Цена (для python)
-            "",                            // Q: Сумма (для python)
-            parameter.actionTaken          // R: Принятое решение
+      if (action === "addRecords" && parameter.recordsJson) {
+        var records = JSON.parse(parameter.recordsJson);
+        var rows = [];
+        for (var r = 0; r < records.length; r++) {
+          var rec = records[r];
+          rows.push([
+            dateStr,
+            timeStr,
+            dayNight,
+            rec.employeeId || parameter.employeeId,
+            rec.employeeShift || parameter.employeeShift || "",
+            rec.employeeName || parameter.employeeName,
+            rec.zone || parameter.zone,
+            rec.inputType || parameter.inputType,
+            rec.barcode || "",
+            rec.boxCode || "",
+            rec.orderId || "",
+            rec.gmNumber || "",
+            rec.problem || "",
+            Number(rec.qty || 1),
+            "",
+            "",
+            "",
+            rec.actionTaken || rec.action || ""
           ]);
-          response = { success: true, message: "Запись успешно добавлена" };
         }
-        SpreadsheetApp.flush();
-      } finally {
-        lock.releaseLock();
+        if (rows.length > 0) {
+          var lastRow = logSheet.getLastRow();
+          logSheet.getRange(lastRow + 1, 1, rows.length, 18).setValues(rows);
+        }
+        response = { success: true, message: "Записи успешно добавлены" };
+      } else {
+        var lastRow = logSheet.getLastRow();
+        logSheet.getRange(lastRow + 1, 1, 1, 18).setValues([[
+          dateStr,                       // A: Дата операции
+          timeStr,                       // B: Время операции
+          dayNight,                      // C: День/Ночь
+          parameter.employeeId,          // D: ID Сотрудника
+          parameter.employeeShift || "",  // E: Смена
+          parameter.employeeName,        // F: ФИО сотрудника
+          parameter.zone,                // G: Зона склада
+          parameter.inputType,           // H: Тип ввода
+          parameter.barcode,             // I: Штрих-код
+          parameter.boxCode || "",       // J: Короб
+          parameter.orderId || "",       // K: Номер заказа
+          parameter.gmNumber || "",      // L: Номер ГМ
+          parameter.problem,             // M: Проблема
+          Number(parameter.qty || 1),    // N: Количество
+          "",                            // O: Описание (для python)
+          "",                            // P: Цена (для python)
+          "",                            // Q: Сумма (для python)
+          parameter.actionTaken          // R: Принятое решение
+        ]]);
+        response = { success: true, message: "Запись успешно добавлена" };
       }
 
     } else if (action === "getHistory") {
