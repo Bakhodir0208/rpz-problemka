@@ -3,12 +3,18 @@
  */
 
 // --- КОНФИГУРАЦИЯ ---
-const savedUrl = localStorage.getItem('google_script_api_url');
 const defaultUrl = 'https://script.google.com/macros/s/AKfycbw1RdqM2v1-wiw9BswkZ49lqoZFWy7wPCp_fI6q_NnwTm8cVtTgnHE3Ju5ck8db_9I/exec';
+let savedUrl = localStorage.getItem('google_script_api_url');
+
+// Автоматически очищаем поврежденный или пустой URL из localStorage
+if (savedUrl !== null && (!savedUrl || !savedUrl.trim().startsWith('http'))) {
+    localStorage.removeItem('google_script_api_url');
+    savedUrl = null;
+}
 
 const CONFIG = {
-    apiHostUrl: savedUrl !== null ? savedUrl : defaultUrl,
-    isDemoMode: savedUrl !== null ? !savedUrl : false
+    apiHostUrl: (savedUrl && savedUrl.trim().startsWith('http')) ? savedUrl.trim() : defaultUrl,
+    isDemoMode: false
 };
 
 // --- СОСТОЯНИЕ ПРИЛОЖЕНИЯ ---
@@ -168,21 +174,21 @@ function initSettingsTrigger() {
 }
 
 function configureApiUrl() {
-    const currentUrl = localStorage.getItem('google_script_api_url') || '';
-    const newUrl = prompt('Введите URL веб-приложения Google Apps Script (оставьте пустым для демо-режима):', currentUrl);
+    const currentUrl = localStorage.getItem('google_script_api_url') || defaultUrl;
+    const newUrl = prompt('Введите URL веб-приложения Google Apps Script (оставьте пустым для сброса на основной сервер):', currentUrl);
 
     if (newUrl !== null) {
         const cleanUrl = newUrl.trim();
-        if (cleanUrl) {
+        if (cleanUrl && cleanUrl.startsWith('http')) {
             localStorage.setItem('google_script_api_url', cleanUrl);
             CONFIG.apiHostUrl = cleanUrl;
             CONFIG.isDemoMode = false;
             alert('URL сохранен! Приложение перезагрузится.');
         } else {
             localStorage.removeItem('google_script_api_url');
-            CONFIG.apiHostUrl = '';
-            CONFIG.isDemoMode = true;
-            alert('Режим переключен на ДЕМО. Приложение перезагрузится.');
+            CONFIG.apiHostUrl = defaultUrl;
+            CONFIG.isDemoMode = false;
+            alert('Настройки сброшены на основной сервер Google Таблицы. Приложение перезагрузится.');
         }
         window.location.reload();
     }
