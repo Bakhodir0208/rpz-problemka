@@ -324,7 +324,7 @@ function sendDailyTelegramReport() {
   var previousShiftLabel = "";
   var currentStats, prevStats;
 
-  var logData = logSheet.getDataRange().getValues();
+  var logData = getRecentLogData(logSheet, 5000);
 
   if (currentHour >= 12) {
     // Вечерний отчет (в 21:00) -> о Дневной смене сегодня
@@ -403,6 +403,17 @@ function sendDailyTelegramReport() {
   sendToTelegram(botToken, chatId, msg, threadId);
 }
 
+// Вспомогательная функция быстрой выгрузки последних строк из лога (оптимизация производительности)
+function getRecentLogData(logSheet, maxRows) {
+  if (!maxRows) maxRows = 5000;
+  var lastRow = logSheet ? logSheet.getLastRow() : 0;
+  if (lastRow <= 1) return [];
+
+  var startRow = Math.max(2, lastRow - maxRows + 1);
+  var numRows = lastRow - startRow + 1;
+  return logSheet.getRange(startRow, 1, numRows, 18).getValues();
+}
+
 // Вспомогательная функция подсчета статистики за определенную смену
 function getShiftStats(logData, shiftType, dateObj, tz) {
   var targetDateStr = Utilities.formatDate(dateObj, tz, "dd.MM.yyyy");
@@ -417,7 +428,7 @@ function getShiftStats(logData, shiftType, dateObj, tz) {
   var actionStats = {};
   var userStats = {};
 
-  for (var i = 1; i < logData.length; i++) {
+  for (var i = 0; i < logData.length; i++) {
     var cellValue = logData[i][0]; // A: Дата операции
     var rowDateStr = "";
     if (cellValue instanceof Date) {
@@ -607,7 +618,7 @@ function sendOtgruzkaTelegramReport() {
   var previousShiftLabel = "";
   var currentStats, prevStats;
 
-  var logData = logSheet.getDataRange().getValues();
+  var logData = getRecentLogData(logSheet, 5000);
 
   if (currentHour >= 12) {
     // Вечерний отчет (в 21:00) -> о Дневной смене сегодня
@@ -704,7 +715,7 @@ function getOtgruzkaShiftStats(logData, shiftType, dateObj, tz) {
   var problemStats = {};
   var actionStats = {};
 
-  for (var i = 1; i < logData.length; i++) {
+  for (var i = 0; i < logData.length; i++) {
     var zone = logData[i][6]; // G: Зона склада (индекс 6)
     if (String(zone).trim() !== "Отгрузка") continue; // Берем только Отгрузку!
 
