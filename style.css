@@ -1098,6 +1098,16 @@ input[type="text"]:focus, input[type="number"]:focus {
     border-color: #ef5350;
 }
 
+.action-submit-btn.act-defect-dept {
+    border-color: #ff5252;
+    background: rgba(255, 82, 82, 0.08);
+    color: #ffcdd2;
+}
+.action-submit-btn.act-defect-dept:hover {
+    background: rgba(255, 82, 82, 0.18);
+    border-color: #ff1744;
+}
+
 .action-submit-btn.act-defect-cancel {
     border-color: #fb8c00;
     background: rgba(251, 140, 0, 0.08);

@@ -1247,17 +1247,27 @@ function renderConfigOptions() {
                     }
                 });
                 selectedProblem = prob;
+
+                if (currentZone === 'Отгрузка') {
+                    const extraPanel = document.getElementById('otgruzkaExtraInputs');
+                    if (extraPanel) extraPanel.style.display = 'none';
+                    renderOtgruzkaActions();
+                }
             });
             pContainer.appendChild(btn);
         });
     });
 
     // 2. Рендерим кнопки решений (действий)
+    if (currentZone === 'Отгрузка') {
+        renderOtgruzkaActions();
+        return;
+    }
+
     const actionContainers = [
         document.getElementById('actionsContainer'),
         document.getElementById('byOrderActionsContainer'),
-        document.getElementById('potovarkaActionsContainer'),
-        document.getElementById('otgruzkaActionsContainer')
+        document.getElementById('potovarkaActionsContainer')
     ];
 
     actionContainers.forEach(aContainer => {
@@ -1265,18 +1275,8 @@ function renderConfigOptions() {
         aContainer.innerHTML = '';
 
         let currentActions = actionsList;
-        if (currentZone === 'Отгрузка') {
-            currentActions = [
-                { id: 'resolved', name: 'Решено', icon: '✅', class: 'act-resolved' },
-                { id: 'surplus', name: 'Излишка', icon: '➕', class: 'act-surplus' }
-            ];
-        }
 
         currentActions.forEach(act => {
-            // Фильтруем контейнеры
-            if (currentZone === 'Отгрузка' && aContainer.id !== 'otgruzkaActionsContainer') return;
-            if (currentZone !== 'Отгрузка' && aContainer.id === 'otgruzkaActionsContainer') return;
-
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'action-submit-btn';
@@ -1289,6 +1289,39 @@ function renderConfigOptions() {
 
             aContainer.appendChild(btn);
         });
+    });
+}
+
+function renderOtgruzkaActions() {
+    const aContainer = document.getElementById('otgruzkaActionsContainer');
+    if (!aContainer) return;
+    aContainer.innerHTML = '';
+
+    let currentActions = [];
+    if (selectedProblem === 'Брак') {
+        currentActions = [
+            { id: 'defect_replace', name: 'Замена', icon: '📦', class: 'act-defect-replace' },
+            { id: 'defect_transfer', name: 'Передали в отдел брака', icon: '⚠️', class: 'act-defect-dept' }
+        ];
+    } else {
+        currentActions = [
+            { id: 'resolved', name: 'Решено', icon: '✅', class: 'act-resolved' },
+            { id: 'surplus', name: 'Излишка', icon: '➕', class: 'act-surplus' }
+        ];
+    }
+
+    currentActions.forEach(act => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'action-submit-btn';
+        if (act.class) btn.classList.add(act.class);
+        btn.innerHTML = `<span class="action-icon">${act.icon}</span> ${act.name}`;
+
+        btn.addEventListener('click', () => {
+            submitRecord(act.name);
+        });
+
+        aContainer.appendChild(btn);
     });
 }
 
@@ -1742,6 +1775,8 @@ function resetOtgruzkaForm() {
     // Скрыть доп. поля по умолчанию
     const extraPanel = document.getElementById('otgruzkaExtraInputs');
     if (extraPanel) extraPanel.style.display = 'none';
+
+    renderOtgruzkaActions();
 
     clearOtgruzkaErrors();
     updateStatus('Готов к работе', '');
