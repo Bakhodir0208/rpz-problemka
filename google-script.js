@@ -268,8 +268,8 @@ function setupSheet() {
     configSheet.appendRow(["Брак", "Вернули на сток", "TELEGRAM_BOT_TOKEN", "ВСТАВЬТЕ_ТОКЕН_БОТА_СЮДА"]);
     configSheet.appendRow(["Неверный товар", "Брак, замена", "TELEGRAM_CHAT_ID", "ВСТАВЬТЕ_ID_ЧАТА_СЮДА"]);
     configSheet.appendRow(["Недокомплект", "Брак, вычерк", "TELEGRAM_THREAD_ID", "Оставьте пустым или вставьте ID темы (топика)"]);
-    configSheet.appendRow(["Лишний товар", "Потеря замена", "", ""]);
-    configSheet.appendRow(["Потеря", "Потеря вычерк", "", ""]);
+    configSheet.appendRow(["Лишний товар", "Потеря замена", "TELEGRAM_OTGRUZKA_CHAT_ID", "ВСТАВЬТЕ_ID_ЧАТА_ОТГРУЗКИ_СЮДА"]);
+    configSheet.appendRow(["Потеря", "Потеря вычерк", "TELEGRAM_OTGRUZKA_THREAD_ID", "Оставьте пустым или ID темы отгрузки"]);
     configSheet.appendRow(["ASL BELGISI", "Потеря компенсация на сотрудника", "", ""]);
     configSheet.appendRow(["ФРОД", "Решено | ASL BELGISI", "", ""]);
 
@@ -554,4 +554,253 @@ function formatDateRu(date) {
     "июля", "августа", "сентября", "октября", "ноября", "декабря"
   ];
   return date.getDate() + " " + months[date.getMonth()] + " " + date.getFullYear() + " г.";
+}
+
+// --- ОТПРАВКА ОТЧЕТА ПО ЗОНЕ ОТГРУЗКА В TELEGRAM ---
+// Настройте отдельный триггер по времени для этой функции в Apps Script (например в 09:00 и в 21:00)
+function sendOtgruzkaTelegramReport() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var logSheet = ss.getSheetByName("Log");
+  var configSheet = ss.getSheetByName("Config");
+
+  if (!logSheet || !configSheet) return;
+
+  // 1. Получаем настройки Telegram из Config
+  var configData = configSheet.getDataRange().getValues();
+  var botToken = "";
+  var chatId = "";
+  var threadId = "";
+
+  for (var i = 1; i < configData.length; i++) {
+    if (configData[i][2] === "TELEGRAM_BOT_TOKEN") {
+      botToken = String(configData[i][3]).trim();
+    }
+    if (configData[i][2] === "TELEGRAM_OTGRUZKA_CHAT_ID") {
+      chatId = String(configData[i][3]).trim();
+    }
+    if (configData[i][2] === "TELEGRAM_OTGRUZKA_THREAD_ID") {
+      threadId = String(configData[i][3]).trim();
+    }
+  }
+
+  // Фолбэк на общий TELEGRAM_CHAT_ID, если специфичный для отгрузки не указан
+  if (!chatId || chatId.indexOf("ВСТАВЬТЕ") !== -1) {
+    for (var i = 1; i < configData.length; i++) {
+      if (configData[i][2] === "TELEGRAM_CHAT_ID") chatId = String(configData[i][3]).trim();
+      if (!threadId && configData[i][2] === "TELEGRAM_THREAD_ID") threadId = String(configData[i][3]).trim();
+    }
+  }
+
+  if (!botToken || !chatId || botToken.indexOf("ВСТАВЬТЕ") !== -1 || chatId.indexOf("ВСТАВЬТЕ") !== -1) {
+    Logger.log("Ошибка: TELEGRAM_BOT_TOKEN или TELEGRAM_OTGRUZKA_CHAT_ID не заполнены в листе Config.");
+    return;
+  }
+
+  // 2. Определяем смену по текущему времени
+  var tz = Session.getScriptTimeZone();
+  var now = new Date();
+  var currentHour = Number(Utilities.formatDate(now, tz, "H"));
+
+  var currentShift = "";
+  var previousShift = "";
+  var currentShiftLabel = "";
+  var previousShiftLabel = "";
+  var currentStats, prevStats;
+
+  var logData = logSheet.getDataRange().getValues();
+
+  if (currentHour >= 12) {
+    // Вечерний отчет (в 21:00) -> о Дневной смене сегодня
+    currentShift = "День";
+    previousShift = "Ночь";
+    currentShiftLabel = "Дневная смена";
+    previousShiftLabel = "Ночная смена";
+
+    currentStats = getOtgruzkaShiftStats(logData, "День", now, tz);
+    currentStats.dateTitle = formatDateRu(now) + " (Дневная смена)";
+
+    prevStats = getOtgruzkaShiftStats(logData, "Ночь", now, tz);
+  } else {
+    // Утренний отчет (в 09:00) -> о Ночной смене, начавшейся вчера в 21:00
+    currentShift = "Ночь";
+    previousShift = "День";
+    currentShiftLabel = "Ночная смена";
+    previousShiftLabel = "Дневная смена";
+
+    currentStats = getOtgruzkaShiftStats(logData, "Ночь", now, tz);
+
+    var yesterday = new Date(now.getTime());
+    yesterday.setDate(now.getDate() - 1);
+    currentStats.dateTitle = formatDateRu(yesterday) + " (Ночная смена)";
+
+    prevStats = getOtgruzkaShiftStats(logData, "День", yesterday, tz);
+  }
+
+  // 3. Вычисляем динамику по Отгрузке
+  var diffQty = currentStats.totalQty - prevStats.totalQty;
+  var dynamicsText = "";
+  if (prevStats.totalQty > 0) {
+    var pct = (diffQty / prevStats.totalQty) * 100;
+    var pctSign = pct >= 0 ? "+" : "";
+    var arrow = diffQty >= 0 ? "📈" : "📉";
+    var verb = diffQty >= 0 ? "Прирост" : "Снижение";
+    var prevLabel = previousShift === "День" ? "Дневная смена" : "Ночная смена";
+    dynamicsText = arrow + " *" + verb + ": " + (diffQty >= 0 ? "+" : "") + diffQty + " шт.* (" + pctSign + pct.toFixed(1) + "%) относительно предыдущей смены (" + prevLabel + ", было: " + prevStats.totalQty + " шт.)";
+  } else {
+    if (currentStats.totalQty > 0) {
+      dynamicsText = "📈 *Прирост: +" + currentStats.totalQty + " шт.* относительно предыдущей смены (в ней не было записей)";
+    } else {
+      dynamicsText = "➡️ *Без изменений* относительно предыдущей смены (записей нет)";
+    }
+  }
+
+  // Если за смену нет записей по отгрузке
+  if (currentStats.totalItems === 0) {
+    var emptyMsg = "🚛 *Отчет | РПЗ - Зона отгрузки*\n";
+    emptyMsg += "📅 *Дата:* " + currentStats.dateTitle + "\n\n";
+    emptyMsg += "В этой смене записей по отгрузке не зафиксировано. Все чисто! ✅\n\n";
+    emptyMsg += dynamicsText;
+    sendToTelegram(botToken, chatId, emptyMsg, threadId);
+    return;
+  }
+
+  // 4. Формируем сообщение
+  var msg = "🚛 *Отчет | РПЗ - Зона отгрузки*\n";
+  msg += "📅 *Дата:* " + currentStats.dateTitle + "\n\n";
+  msg += "📦 Всего обработано на отгрузке: *" + currentStats.totalQty + " шт.*\n";
+  msg += dynamicsText + "\n\n";
+
+  msg += "💥 *Зафиксированные проблемы:*\n";
+  var hasProblems = false;
+  for (var prob in currentStats.problemStats) {
+    msg += "• " + prob + ": *" + currentStats.problemStats[prob] + " шт.*\n";
+    hasProblems = true;
+  }
+  if (!hasProblems) msg += "• Нет проблем\n";
+  msg += "\n";
+
+  msg += "⚙️ *Принятые решения:*\n";
+  var hasActions = false;
+  for (var act in currentStats.actionStats) {
+    msg += "• " + act + ": *" + currentStats.actionStats[act] + " шт.*\n";
+    hasActions = true;
+  }
+  if (!hasActions) msg += "• Нет решений\n";
+
+  // 5. Отправка в Telegram
+  sendToTelegram(botToken, chatId, msg, threadId);
+}
+
+// Подсчет статистики исключительно по Зоне "Отгрузка"
+function getOtgruzkaShiftStats(logData, shiftType, dateObj, tz) {
+  var targetDateStr = Utilities.formatDate(dateObj, tz, "dd.MM.yyyy");
+
+  var prevDateObj = new Date(dateObj.getTime());
+  prevDateObj.setDate(dateObj.getDate() - 1);
+  var prevDateStr = Utilities.formatDate(prevDateObj, tz, "dd.MM.yyyy");
+
+  var totalItems = 0;
+  var totalQty = 0;
+  var problemStats = {};
+  var actionStats = {};
+
+  for (var i = 1; i < logData.length; i++) {
+    var zone = logData[i][6]; // G: Зона склада (индекс 6)
+    if (String(zone).trim() !== "Отгрузка") continue; // Берем только Отгрузку!
+
+    var cellValue = logData[i][0]; // A: Дата операции
+    var rowDateStr = "";
+    if (cellValue instanceof Date) {
+      rowDateStr = Utilities.formatDate(cellValue, tz, "dd.MM.yyyy");
+    } else {
+      rowDateStr = String(cellValue).trim();
+    }
+
+    var rowShift = logData[i][2]; // C: Смена (День/Ночь)
+    var rowTimeStr = logData[i][1]; // B: Время операции (HH:mm:ss)
+    var rowHour = 0;
+    if (rowTimeStr) {
+      if (rowTimeStr instanceof Date) {
+        rowHour = Number(Utilities.formatDate(rowTimeStr, tz, "H"));
+      } else {
+        var str = String(rowTimeStr).trim();
+        var match = str.match(/(\d{1,2}):\d{2}:\d{2}/);
+        if (match) {
+          rowHour = Number(match[1]);
+        } else {
+          var parts = str.split(':');
+          if (parts.length > 0) {
+            rowHour = Number(parts[0]) || 0;
+          }
+        }
+      }
+    }
+
+    var isMatch = false;
+    if (shiftType === "День") {
+      if (rowDateStr === targetDateStr && rowShift === "День") {
+        isMatch = true;
+      }
+    } else if (shiftType === "Ночь") {
+      if ((rowDateStr === targetDateStr && rowShift === "Ночь" && rowHour < 9) ||
+        (rowDateStr === prevDateStr && rowShift === "Ночь" && rowHour >= 21)) {
+        isMatch = true;
+      }
+    }
+
+    if (isMatch) {
+      var problem = logData[i][12]; // M: Проблема (индекс 12)
+      var qty = Number(logData[i][13]) || 1; // N: Количество (индекс 13)
+      var action = logData[i][17]; // R: Принятое решение (индекс 17)
+
+      totalItems++;
+      totalQty += qty;
+
+      if (problem) {
+        problemStats[problem] = (problemStats[problem] || 0) + qty;
+      }
+      if (action) {
+        actionStats[action] = (actionStats[action] || 0) + qty;
+      }
+    }
+  }
+
+  return {
+    totalItems: totalItems,
+    totalQty: totalQty,
+    problemStats: problemStats,
+    actionStats: actionStats
+  };
+}
+
+// Функция для тестовой отправки отчета по отгрузке
+function sendTestOtgruzkaTelegramMessage() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var configSheet = ss.getSheetByName("Config");
+  if (!configSheet) return;
+
+  var configData = configSheet.getDataRange().getValues();
+  var botToken = "";
+  var chatId = "";
+  var threadId = "";
+
+  for (var i = 1; i < configData.length; i++) {
+    if (configData[i][2] === "TELEGRAM_BOT_TOKEN") botToken = String(configData[i][3]).trim();
+    if (configData[i][2] === "TELEGRAM_OTGRUZKA_CHAT_ID") chatId = String(configData[i][3]).trim();
+    if (configData[i][2] === "TELEGRAM_OTGRUZKA_THREAD_ID") threadId = String(configData[i][3]).trim();
+  }
+
+  if (!chatId || chatId.indexOf("ВСТАВЬТЕ") !== -1) {
+    for (var i = 1; i < configData.length; i++) {
+      if (configData[i][2] === "TELEGRAM_CHAT_ID") chatId = String(configData[i][3]).trim();
+    }
+  }
+
+  if (!botToken || !chatId || botToken.indexOf("ВСТАВЬТЕ") !== -1 || chatId.indexOf("ВСТАВЬТЕ") !== -1) {
+    Logger.log("Ошибка: Укажите TELEGRAM_BOT_TOKEN и TELEGRAM_OTGRUZKA_CHAT_ID (или TELEGRAM_CHAT_ID) в Config.");
+    return;
+  }
+
+  var testMsg = "🚛 *Тестовый отчет | РПЗ - Зона отгрузки*\n\nБот отчетов по отгрузке успешно настроен! 🎉";
+  sendToTelegram(botToken, chatId, testMsg, threadId);
 }
