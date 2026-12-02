@@ -442,6 +442,10 @@ function isPotovarkaFlow() {
         (currentZone === 'Веерная сортировка' && currentVeerSubtype === 'РПЗ веерка');
 }
 
+function isVeerRpz() {
+    return currentZone === 'Веерная сортировка' && currentVeerSubtype === 'РПЗ веерка';
+}
+
 function focusBarcode() {
     if (isPotovarkaFlow()) {
         const input = document.getElementById('potovarkaItemInput');
@@ -499,6 +503,7 @@ function setupEventListeners() {
             document.getElementById('backToZonesBtn').textContent = '⬅️ Назад к зонам';
 
             const recordForm = document.getElementById('recordForm');
+            recordForm.removeAttribute('data-veer-rpz');
             if (currentZone === 'Позаказная') {
                 recordForm.setAttribute('data-flow-mode', 'by-order-acceptance');
                 resetByOrderForm();
@@ -608,10 +613,12 @@ function setupEventListeners() {
                 // Форма как в Потоварке: ШК товара + короб + кол-во + проблема + решение
                 form.setAttribute('data-flow-mode', 'potovarka');
                 form.removeAttribute('data-veer-subtype');
+                form.setAttribute('data-veer-rpz', '1');
                 resetPotovarkaForm();
             } else {
                 form.setAttribute('data-flow-mode', 'veer');
                 form.setAttribute('data-veer-subtype', 'detect');
+                form.removeAttribute('data-veer-rpz');
                 resetVeerDetectForm();
             }
             showScreen('loggingScreen');
@@ -624,6 +631,7 @@ function setupEventListeners() {
         showScreen('zoneScreen');
     });
     initVeerDetect();
+    initVeerRpzPhotos();
 
     // --- ОБРАБОТЧИКИ ДЛЯ ЗОНЫ ПОЗАКАЗНАЯ ---
     const byOrderBoxInput = document.getElementById('byOrderBoxInput');
@@ -1589,6 +1597,56 @@ function initVeerDetect() {
     document.getElementById('veerDetectSubmitBtn').addEventListener('click', submitVeerDetection);
 }
 
+// --- Фото в РПЗ веерке (необязательно) ---
+let veerRpzPhotos = [];
+
+function initVeerRpzPhotos() {
+    const input = document.getElementById('veerRpzPhotoInput');
+    const btn = document.getElementById('veerRpzPhotoBtn');
+    if (!input || !btn) return;
+    btn.addEventListener('click', () => input.click());
+    input.addEventListener('change', async () => {
+        const files = Array.from(input.files || []);
+        input.value = '';
+        for (const file of files) {
+            if (veerRpzPhotos.length >= VEER_MAX_PHOTOS) {
+                updateStatus(`Максимум ${VEER_MAX_PHOTOS} фото`, 'warning');
+                break;
+            }
+            try {
+                veerRpzPhotos.push(await compressVeerPhoto(file));
+            } catch (err) {
+                console.error('Ошибка обработки фото:', err);
+                updateStatus('Не удалось обработать фото', 'error');
+            }
+        }
+        renderVeerRpzPhotos();
+    });
+}
+
+function renderVeerRpzPhotos() {
+    const c = document.getElementById('veerRpzPhotoPreview');
+    if (!c) return;
+    c.innerHTML = '';
+    veerRpzPhotos.forEach((src, idx) => {
+        const d = document.createElement('div');
+        d.className = 'veer-photo-thumb';
+        d.innerHTML = `<img src="${src}" alt="фото ${idx + 1}"><button type="button" title="Удалить">✕</button>`;
+        d.querySelector('button').addEventListener('click', () => {
+            veerRpzPhotos.splice(idx, 1);
+            renderVeerRpzPhotos();
+        });
+        c.appendChild(d);
+    });
+    const btn = document.getElementById('veerRpzPhotoBtn');
+    if (btn) {
+        btn.textContent = veerRpzPhotos.length
+            ? `📷 Добавить ещё фото (${veerRpzPhotos.length}/${VEER_MAX_PHOTOS})`
+            : '📷 Сделать / загрузить фото';
+        btn.disabled = veerRpzPhotos.length >= VEER_MAX_PHOTOS;
+    }
+}
+
 function setVeerFieldError(groupId, errorId, text) {
     const g = document.getElementById(groupId);
     const e = document.getElementById(errorId);
@@ -2132,6 +2190,14 @@ function submitRecord(actionName, isConfirmed = false) {
                 gmNumber: recordData.gmNumber
             };
 
+            // РПЗ веерка пишет на лист «Веерка» и может нести фото
+            const veerRpz = isVeerRpz();
+            if (veerRpz) {
+                payload.action = 'addVeerRpz';
+                payload.photosJson = JSON.stringify(veerRpzPhotos);
+                if (veerRpzPhotos.length) updateStatus('Отправка фото и данных...', 'loading');
+            }
+
             const sendRequest = (retriesLeft = 4, delay = 1000) => {
                 fetch(CONFIG.apiHostUrl, {
                     method: 'POST',
@@ -2162,7 +2228,12 @@ function submitRecord(actionName, isConfirmed = false) {
                         setTimeout(() => sendRequest(retriesLeft - 1, delay * 1.5), delay);
                     } else {
                         // Если все повторы сбойнули из-за сети - сохраняем локально на устройстве
-                        addToOfflineQueue('addRecord', payload);
+                        if (!addToOfflineQueue(payload.action, payload)) {
+                            toggleFormControls(false);
+                            playSound('error');
+                            updateStatus('❌ Нет сети и не хватает памяти для фото. Повторите отправку позже.', 'error');
+                            return;
+                        }
                         toggleFormControls(false);
                         playSound('success');
                         updateStatus('⚠️ Запись сохранена на устройстве (нет сети). Отправка продолжится в фоне.', 'warning');
@@ -2228,6 +2299,9 @@ function resetPotovarkaForm(keepBoxCode = false) {
     document.querySelectorAll('#potovarkaProblemsContainer .option-btn').forEach(btn => {
         btn.classList.remove('selected');
     });
+
+    veerRpzPhotos = [];
+    renderVeerRpzPhotos();
 
     clearPotovarkaErrors();
     updateStatus('Готов к работе', '');

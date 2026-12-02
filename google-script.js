@@ -37,7 +37,7 @@ function handleRequest(e) {
 
   try {
     // Для операций записи запрашиваем блокировку до 30 сек, чтобы исключить конфликты параллельных записей
-    if (action === "addRecord" || action === "addRecords" || action === "addVeerDetection") {
+    if (action === "addRecord" || action === "addRecords" || action === "addVeerDetection" || action === "addVeerRpz") {
       lockAcquired = lock.tryLock(30000);
       if (!lockAcquired) {
         return ContentService.createTextOutput(JSON.stringify({
@@ -168,6 +168,9 @@ function handleRequest(e) {
     } else if (action === "addVeerDetection") {
       response = addVeerDetection(ss, parameter);
 
+    } else if (action === "addVeerRpz") {
+      response = addVeerRpz(ss, parameter);
+
     } else if (action === "getHistory") {
       var logSheet = ss.getSheetByName("Log");
       var lastRow = logSheet ? logSheet.getLastRow() : 0;
@@ -234,12 +237,14 @@ var VEER_HEADERS = [
   "ID Сотрудника",      // E
   "Смена",              // F
   "ФИО сотрудника",     // G
-  "Короб / ГМ",         // H
-  "Причины",            // I
-  "ШК товаров",         // J
-  "Кол-во товаров",     // K
-  "Фото",               // L
-  "Статус"              // M
+  "Под-зона",           // H  Выявление проблем / РПЗ веерка
+  "Короб / ГМ",         // I
+  "Проблема",           // J
+  "ШК товаров",         // K
+  "Кол-во товаров",     // L
+  "Фото",               // M
+  "Решение",            // N  (только РПЗ веерка)
+  "Статус"              // O
 ];
 
 // Причины для «Выявление проблем» — столбец E листа Config (редактируется вручную)
@@ -296,7 +301,70 @@ function getVeerSheet(ss) {
     sheet.deleteColumn(9);
     sheet.getRange(1, 8).setValue("Короб / ГМ");
   }
+
+  // Миграция v2: добавляем «Под-зона» (H) и «Решение» (N)
+  if (String(sheet.getRange(1, 8).getValue()).trim() === "Короб / ГМ") {
+    sheet.insertColumnBefore(8);
+    sheet.getRange(1, 8).setValue("Под-зона");
+    var lastRow = sheet.getLastRow();
+    if (lastRow > 1) {
+      var fill = [];
+      for (var r = 2; r <= lastRow; r++) fill.push(["Выявление проблем"]);
+      sheet.getRange(2, 8, fill.length, 1).setValues(fill);
+    }
+    sheet.getRange(1, 10).setValue("Проблема");
+    sheet.insertColumnBefore(14);
+    sheet.getRange(1, 14).setValue("Решение");
+    sheet.getRange(1, 1, 1, VEER_HEADERS.length)
+      .setBackground("#7f3eff").setFontColor("#ffffff").setFontWeight("bold");
+  }
   return sheet;
+}
+
+function newVeerRecordMeta(prefix) {
+  var tz = Session.getScriptTimeZone();
+  var now = new Date();
+  var hour = Number(Utilities.formatDate(now, tz, "H"));
+  return {
+    id: prefix + "-" + Utilities.formatDate(now, tz, "yyyyMMdd-HHmmss") + "-" +
+        Math.random().toString(36).substring(2, 6).toUpperCase(),
+    date: Utilities.formatDate(now, tz, "dd.MM.yyyy"),
+    time: Utilities.formatDate(now, tz, "HH:mm:ss"),
+    dayNight: (hour >= 9 && hour < 21) ? "День" : "Ночь"
+  };
+}
+
+// Строка листа «Веерка» в порядке VEER_HEADERS
+function appendVeerRow(ss, meta, p, d) {
+  var sheet = getVeerSheet(ss);
+  var row = [
+    meta.id, meta.date, meta.time, meta.dayNight,
+    p.employeeId || "", p.employeeShift || "", p.employeeName || "",
+    d.subzone, d.box || "", d.problem || "", d.items || "", d.qty || "",
+    d.photos || "", d.action || "", d.status || ""
+  ];
+  sheet.getRange(sheet.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+}
+
+// РПЗ веерка: форма как в Потоварке + необязательные фото
+function addVeerRpz(ss, p) {
+  var meta = newVeerRecordMeta("VR");
+  var photos = [];
+  try { photos = JSON.parse(p.photosJson || "[]"); } catch (e) { photos = []; }
+  if (!p.barcode) return { success: false, message: "Не указан ШК товара" };
+
+  var photoUrls = saveVeerPhotos(photos, meta.id);
+  appendVeerRow(ss, meta, p, {
+    subzone: "РПЗ веерка",
+    box: p.boxCode,
+    problem: p.problem,
+    items: p.barcode,
+    qty: Number(p.qty || 1),
+    photos: photoUrls.join("\n"),
+    action: p.actionTaken,
+    status: "Решено"
+  });
+  return { success: true, message: "Запись сохранена", recordId: meta.id };
 }
 
 function getVeerPhotoFolder() {
@@ -336,11 +404,7 @@ function saveVeerPhotos(photos, recordId) {
 }
 
 function addVeerDetection(ss, p) {
-  var tz = Session.getScriptTimeZone();
-  var now = new Date();
-  var hour = Number(Utilities.formatDate(now, tz, "H"));
-  var recordId = "VS-" + Utilities.formatDate(now, tz, "yyyyMMdd-HHmmss") + "-" +
-                 Math.random().toString(36).substring(2, 6).toUpperCase();
+  var meta = newVeerRecordMeta("VS");
 
   var items = [];
   try { items = JSON.parse(p.itemsJson || "[]"); } catch (e) { items = []; }
@@ -354,32 +418,24 @@ function addVeerDetection(ss, p) {
     return { success: false, message: "Не приложено фото" };
   }
 
-  var photoUrls = saveVeerPhotos(photos, recordId);
-
+  var photoUrls = saveVeerPhotos(photos, meta.id);
   var itemsText = items.map(function (it) {
     return it.qty > 1 ? it.barcode + " ×" + it.qty : it.barcode;
   }).join("\n");
   var itemsQty = items.reduce(function (sum, it) { return sum + (Number(it.qty) || 1); }, 0);
 
-  var sheet = getVeerSheet(ss);
-  var row = [
-    recordId,
-    Utilities.formatDate(now, tz, "dd.MM.yyyy"),
-    Utilities.formatDate(now, tz, "HH:mm:ss"),
-    (hour >= 9 && hour < 21) ? "День" : "Ночь",
-    p.employeeId || "",
-    p.employeeShift || "",
-    p.employeeName || "",
-    p.boxCode || "",
-    p.reasons || "",
-    itemsText,
-    itemsQty || "",
-    photoUrls.join("\n"),
-    "Выявлено"
-  ];
-  sheet.getRange(sheet.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  appendVeerRow(ss, meta, p, {
+    subzone: "Выявление проблем",
+    box: p.boxCode,
+    problem: p.reasons,
+    items: itemsText,
+    qty: itemsQty,
+    photos: photoUrls.join("\n"),
+    action: "",
+    status: "Выявлено"
+  });
 
-  return { success: true, message: "Проблемный короб зафиксирован", recordId: recordId };
+  return { success: true, message: "Проблемный короб зафиксирован", recordId: meta.id };
 }
 
 // Функция автоматической настройки структуры таблицы

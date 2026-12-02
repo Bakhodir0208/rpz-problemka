@@ -256,6 +256,14 @@
                             </div>
                         </div>
 
+                        <!-- Фото (только РПЗ веерка, необязательно) -->
+                        <div class="input-group veer-rpz-photo" id="veerRpzPhotoGroup">
+                            <label>Фото <span class="veer-muted">(необязательно, до 5 шт.)</span></label>
+                            <input type="file" id="veerRpzPhotoInput" accept="image/*" capture="environment" multiple style="display: none;">
+                            <button type="button" id="veerRpzPhotoBtn" class="btn btn-secondary veer-photo-btn">📷 Сделать / загрузить фото</button>
+                            <div id="veerRpzPhotoPreview" class="veer-photo-preview"></div>
+                        </div>
+
                         <!-- Выбор решения / кнопки отправки -->
                         <div class="input-group">
                             <label>Что сделали с товаром? (Выберите решение для отправки)</label>

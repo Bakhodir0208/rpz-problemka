@@ -859,6 +859,14 @@ input[type="text"]:focus, input[type="number"]:focus {
     display: none !important;
 }
 
+/* Фото в РПЗ веерке (в форме Потоварки) */
+.veer-rpz-photo {
+    display: none;
+}
+[data-veer-rpz="1"] .veer-rpz-photo {
+    display: block;
+}
+
 /* Веерная сортировка: под-зоны */
 [data-flow-mode="veer"][data-veer-subtype="detect"] .veer-rpz-only,
 [data-flow-mode="veer"][data-veer-subtype="rpz"] .veer-detect-only {
