@@ -1763,7 +1763,7 @@ function renderVeerPhotos() {
 }
 
 function resetVeerDetectForm() {
-    ['veerBoxInput', 'veerItemInput'].forEach(id => {
+    ['veerBoxInput', 'veerItemInput', 'veerCommentInput'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
@@ -1827,6 +1827,7 @@ function submitVeerDetection() {
         employeeShift: currentUser.shift || '',
         boxCode: boxVal,
         reasons: veerSelectedReasons.join(', '),
+        comment: document.getElementById('veerCommentInput').value.trim().replace(/\s+/g, ' '),
         itemsJson: JSON.stringify(veerItems),
         photosJson: JSON.stringify(veerPhotos)
     };

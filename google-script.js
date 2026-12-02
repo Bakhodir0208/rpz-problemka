@@ -240,11 +240,12 @@ var VEER_HEADERS = [
   "Под-зона",           // H  Выявление проблем / РПЗ веерка
   "Короб / ГМ",         // I
   "Проблема",           // J
-  "ШК товаров",         // K
-  "Кол-во товаров",     // L
-  "Фото",               // M
-  "Решение",            // N  (только РПЗ веерка)
-  "Статус"              // O
+  "Комментарий",        // K  (необязательное уточнение к проблеме)
+  "ШК товаров",         // L
+  "Кол-во товаров",     // M
+  "Фото",               // N
+  "Решение",            // O  (только РПЗ веерка)
+  "Статус"              // P
 ];
 
 // Причины для «Выявление проблем» — столбец E листа Config (редактируется вручную)
@@ -315,6 +316,14 @@ function getVeerSheet(ss) {
     sheet.getRange(1, 10).setValue("Проблема");
     sheet.insertColumnBefore(14);
     sheet.getRange(1, 14).setValue("Решение");
+    sheet.getRange(1, 1, 1, 15)
+      .setBackground("#7f3eff").setFontColor("#ffffff").setFontWeight("bold");
+  }
+
+  // Миграция v3: добавляем «Комментарий» (K) после «Проблема»
+  if (String(sheet.getRange(1, 11).getValue()).trim() === "ШК товаров") {
+    sheet.insertColumnBefore(11);
+    sheet.getRange(1, 11).setValue("Комментарий");
     sheet.getRange(1, 1, 1, VEER_HEADERS.length)
       .setBackground("#7f3eff").setFontColor("#ffffff").setFontWeight("bold");
   }
@@ -340,7 +349,7 @@ function appendVeerRow(ss, meta, p, d) {
   var row = [
     meta.id, meta.date, meta.time, meta.dayNight,
     p.employeeId || "", p.employeeShift || "", p.employeeName || "",
-    d.subzone, d.box || "", d.problem || "", d.items || "", d.qty || "",
+    d.subzone, d.box || "", d.problem || "", d.comment || "", d.items || "", d.qty || "",
     d.photos || "", d.action || "", d.status || ""
   ];
   sheet.getRange(sheet.getLastRow() + 1, 1, 1, row.length).setValues([row]);
@@ -428,6 +437,7 @@ function addVeerDetection(ss, p) {
     subzone: "Выявление проблем",
     box: p.boxCode,
     problem: p.reasons,
+    comment: String(p.comment || "").trim(),
     items: itemsText,
     qty: itemsQty,
     photos: photoUrls.join("\n"),
