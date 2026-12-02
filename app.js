@@ -1320,6 +1320,14 @@ function loadDynamicConfig() {
                 if (data.problems && data.problems.length > 0) {
                     problemsList = data.problems;
                 }
+                if (data.veerReasons && data.veerReasons.length > 0) {
+                    VEER_REASONS = data.veerReasons.map(name => ({
+                        name: name,
+                        icon: VEER_REASON_ICONS[name] || '⚠️'
+                    }));
+                    veerSelectedReasons = veerSelectedReasons.filter(r => data.veerReasons.includes(r));
+                    renderVeerReasons();
+                }
                 if (data.actions && data.actions.length > 0) {
                     actionsList = data.actions.map((act, i) => {
                         const icons = ['📥', '❌', '📦', '🔄', '🏷️', '🛠️'];
@@ -1483,7 +1491,14 @@ function setVeerSubtype(subtype) {
 // ==============================================
 // ВЕЕРНАЯ СОРТИРОВКА: ВЫЯВЛЕНИЕ ПРОБЛЕМ
 // ==============================================
-const VEER_REASONS = [
+const VEER_REASON_ICONS = {
+    'Короб не на своей парковке': '🅿️',
+    'Короб без номера ГМ': '🏷️',
+    'Не хватает товара': '🧩',
+    'Лишний товар в ГМ': '➕',
+    'Проблемный товар': '⚠️'
+};
+let VEER_REASONS = [
     { name: 'Короб не на своей парковке', icon: '🅿️' },
     { name: 'Короб без номера ГМ', icon: '🏷️' },
     { name: 'Не хватает товара', icon: '🧩' },
@@ -1531,6 +1546,18 @@ function initVeerDetect() {
         if (e.key === 'Enter') { e.preventDefault(); addVeerItem(); }
     });
     document.getElementById('veerAddItemBtn').addEventListener('click', addVeerItem);
+
+    const qtyInput = document.getElementById('veerQtyInput');
+    document.getElementById('veerQtyMinus').addEventListener('click', () => {
+        const v = parseInt(qtyInput.value) || 1;
+        if (v > 1) qtyInput.value = v - 1;
+    });
+    document.getElementById('veerQtyPlus').addEventListener('click', () => {
+        qtyInput.value = (parseInt(qtyInput.value) || 1) + 1;
+    });
+    qtyInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); addVeerItem(); }
+    });
 
     document.getElementById('veerPhotoBtn').addEventListener('click', () => photoInput.click());
     photoInput.addEventListener('change', async () => {
@@ -1592,9 +1619,12 @@ function addVeerItem() {
         playSound('error');
         return;
     }
+    const qtyInput = document.getElementById('veerQtyInput');
+    const qty = Math.max(1, parseInt(qtyInput.value) || 1);
     const existing = veerItems.find(i => i.barcode === val);
-    if (existing) existing.qty += 1; else veerItems.push({ barcode: val, qty: 1 });
+    if (existing) existing.qty += qty; else veerItems.push({ barcode: val, qty: qty });
     input.value = '';
+    qtyInput.value = 1;
     input.focus();
     playSound('success');
     setVeerFieldError('veerBoxGroup', 'veerBoxError', '');
@@ -1606,7 +1636,7 @@ function renderVeerItems() {
     const list = document.getElementById('veerItemsList');
     if (!list) return;
     list.innerHTML = '';
-    list.classList.toggle('hidden', veerItems.length === 0);
+    list.style.display = veerItems.length ? 'flex' : 'none';
     veerItems.forEach((item, idx) => {
         const row = document.createElement('div');
         row.className = 'added-item-row';
@@ -1673,6 +1703,8 @@ function resetVeerDetectForm() {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
+    const veerQty = document.getElementById('veerQtyInput');
+    if (veerQty) veerQty.value = 1;
     veerSelectedReasons = [];
     veerItems = [];
     veerPhotos = [];

@@ -411,7 +411,12 @@
                                     <button type="button" id="veerAddItemBtn" class="btn btn-secondary veer-add-btn">➕</button>
                                 </div>
                                 <div id="veerItemError" class="error-message"></div>
-                                <div id="veerItemsList" class="added-items-list hidden" style="margin-top: 10px;"></div>
+                                <div class="qty-control" style="margin-top: 10px;">
+                                    <button type="button" id="veerQtyMinus" class="qty-btn">–</button>
+                                    <input type="number" id="veerQtyInput" min="1" value="1" inputmode="numeric">
+                                    <button type="button" id="veerQtyPlus" class="qty-btn">+</button>
+                                </div>
+                                <div id="veerItemsList" class="added-items-list" style="margin-top: 10px; display: none;"></div>
                             </div>
 
                             <!-- Фото -->

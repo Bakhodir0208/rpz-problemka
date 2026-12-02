@@ -96,7 +96,8 @@ function handleRequest(e) {
       response = {
         success: true,
         problems: problems,
-        actions: actions
+        actions: actions,
+        veerReasons: getVeerReasons(configSheet)
       };
 
     } else if (action === "addRecord" || action === "addRecords") {
@@ -241,6 +242,40 @@ var VEER_HEADERS = [
   "Фото",               // M
   "Статус"              // N
 ];
+
+// Причины для «Выявление проблем» — столбец E листа Config (редактируется вручную)
+var VEER_REASONS_HEADER = "Причины (Веерка)";
+var VEER_DEFAULT_REASONS = [
+  "Короб не на своей парковке",
+  "Короб без номера ГМ",
+  "Не хватает товара",
+  "Лишний товар в ГМ",
+  "Проблемный товар"
+];
+
+function getVeerReasons(configSheet) {
+  if (!configSheet) return VEER_DEFAULT_REASONS;
+  var col = 5; // E
+  var header = String(configSheet.getRange(1, col).getValue()).trim();
+  if (!header) {
+    // Первый запуск: создаём столбец с причинами по умолчанию
+    configSheet.getRange(1, col).setValue(VEER_REASONS_HEADER)
+      .setBackground("#7f3eff").setFontColor("#ffffff").setFontWeight("bold");
+    var rows = VEER_DEFAULT_REASONS.map(function (r) { return [r]; });
+    configSheet.getRange(2, col, rows.length, 1).setValues(rows);
+    configSheet.autoResizeColumn(col);
+    return VEER_DEFAULT_REASONS;
+  }
+  var lastRow = configSheet.getLastRow();
+  if (lastRow < 2) return [];
+  var values = configSheet.getRange(2, col, lastRow - 1, 1).getValues();
+  var reasons = [];
+  for (var i = 0; i < values.length; i++) {
+    var v = String(values[i][0]).trim();
+    if (v) reasons.push(v);
+  }
+  return reasons;
+}
 
 function getVeerSheet(ss) {
   var sheet = ss.getSheetByName(VEER_SHEET_NAME);
