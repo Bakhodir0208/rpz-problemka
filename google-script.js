@@ -234,13 +234,12 @@ var VEER_HEADERS = [
   "ID Сотрудника",      // E
   "Смена",              // F
   "ФИО сотрудника",     // G
-  "Короб",              // H
-  "Номер ГМ",           // I
-  "Причины",            // J
-  "ШК товаров",         // K
-  "Кол-во товаров",     // L
-  "Фото",               // M
-  "Статус"              // N
+  "Короб / ГМ",         // H
+  "Причины",            // I
+  "ШК товаров",         // J
+  "Кол-во товаров",     // K
+  "Фото",               // L
+  "Статус"              // M
 ];
 
 // Причины для «Выявление проблем» — столбец E листа Config (редактируется вручную)
@@ -286,6 +285,16 @@ function getVeerSheet(ss) {
       .setBackground("#7f3eff").setFontColor("#ffffff").setFontWeight("bold");
     sheet.setFrozenRows(1);
     sheet.autoResizeColumns(1, VEER_HEADERS.length);
+  } else if (String(sheet.getRange(1, 9).getValue()).trim() === "Номер ГМ") {
+    // Миграция: отдельные столбцы «Короб» и «Номер ГМ» → один «Короб / ГМ»
+    var last = sheet.getLastRow();
+    if (last > 1) {
+      var vals = sheet.getRange(2, 8, last - 1, 2).getValues();
+      var merged = vals.map(function (r) { return [r[0] || r[1]]; });
+      sheet.getRange(2, 8, merged.length, 1).setValues(merged);
+    }
+    sheet.deleteColumn(9);
+    sheet.getRange(1, 8).setValue("Короб / ГМ");
   }
   return sheet;
 }
@@ -338,8 +347,8 @@ function addVeerDetection(ss, p) {
   var photos = [];
   try { photos = JSON.parse(p.photosJson || "[]"); } catch (e) { photos = []; }
 
-  if (!p.boxCode && !p.gmNumber && !items.length) {
-    return { success: false, message: "Не указан короб, номер ГМ или ШК товара" };
+  if (!p.boxCode && !items.length) {
+    return { success: false, message: "Не указан короб/ГМ или ШК товара" };
   }
   if (!photos.length) {
     return { success: false, message: "Не приложено фото" };
@@ -362,7 +371,6 @@ function addVeerDetection(ss, p) {
     p.employeeShift || "",
     p.employeeName || "",
     p.boxCode || "",
-    p.gmNumber || "",
     p.reasons || "",
     itemsText,
     itemsQty || "",

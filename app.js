@@ -1516,29 +1516,23 @@ let veerSending = false;
 
 function initVeerDetect() {
     const boxInput = document.getElementById('veerBoxInput');
-    const gmInput = document.getElementById('veerGmInput');
     const itemInput = document.getElementById('veerItemInput');
     const photoInput = document.getElementById('veerPhotoInput');
     if (!boxInput) return;
 
     renderVeerReasons();
 
-    [boxInput, gmInput].forEach(inp => {
-        inp.addEventListener('input', () => {
-            const conv = convertCyrillicToLatinLayout(inp.value);
-            if (conv !== inp.value) inp.value = conv;
-            setVeerFieldError('veerBoxGroup', 'veerBoxError', '');
-            setVeerFieldError('veerGmGroup', 'veerGmError', '');
-        });
+    boxInput.addEventListener('input', () => {
+        const conv = convertCyrillicToLatinLayout(boxInput.value);
+        if (conv !== boxInput.value) boxInput.value = conv;
+        setVeerFieldError('veerBoxGroup', 'veerBoxError', '');
+        setVeerFieldError('veerItemGroup', 'veerItemError', '');
     });
     boxInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
             e.preventDefault();
-            if (boxInput.value.trim()) { playSound('success'); gmInput.focus(); }
+            if (boxInput.value.trim()) { playSound('success'); itemInput.focus(); }
         }
-    });
-    gmInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); itemInput.focus(); }
     });
 
     itemInput.addEventListener('input', () => setVeerFieldError('veerItemGroup', 'veerItemError', ''));
@@ -1628,7 +1622,6 @@ function addVeerItem() {
     input.focus();
     playSound('success');
     setVeerFieldError('veerBoxGroup', 'veerBoxError', '');
-    setVeerFieldError('veerGmGroup', 'veerGmError', '');
     renderVeerItems();
 }
 
@@ -1699,7 +1692,7 @@ function renderVeerPhotos() {
 }
 
 function resetVeerDetectForm() {
-    ['veerBoxInput', 'veerGmInput', 'veerItemInput'].forEach(id => {
+    ['veerBoxInput', 'veerItemInput'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
@@ -1708,7 +1701,7 @@ function resetVeerDetectForm() {
     veerSelectedReasons = [];
     veerItems = [];
     veerPhotos = [];
-    [['veerBoxGroup', 'veerBoxError'], ['veerGmGroup', 'veerGmError'], ['veerReasonsGroup', 'veerReasonsError'],
+    [['veerBoxGroup', 'veerBoxError'], ['veerReasonsGroup', 'veerReasonsError'],
      ['veerItemGroup', 'veerItemError'], ['veerPhotoGroup', 'veerPhotoError']]
         .forEach(([g, e]) => setVeerFieldError(g, e, ''));
     renderVeerReasons();
@@ -1729,16 +1722,14 @@ function submitVeerDetection() {
     if (veerSending) return;
 
     const boxVal = document.getElementById('veerBoxInput').value.trim();
-    const gmVal = document.getElementById('veerGmInput').value.trim();
 
     // Если в поле ШК остался несохранённый ШК — добавляем его
     if (document.getElementById('veerItemInput').value.trim()) addVeerItem();
 
     let ok = true;
-    if (!boxVal && !gmVal && veerItems.length === 0) {
-        const msg = 'Укажите короб, номер ГМ или ШК товара';
+    if (!boxVal && veerItems.length === 0) {
+        const msg = 'Укажите короб/ГМ или ШК товара';
         setVeerFieldError('veerBoxGroup', 'veerBoxError', msg);
-        setVeerFieldError('veerGmGroup', 'veerGmError', msg);
         setVeerFieldError('veerItemGroup', 'veerItemError', msg);
         ok = false;
     }
@@ -1764,7 +1755,6 @@ function submitVeerDetection() {
         employeeName: currentUser.name,
         employeeShift: currentUser.shift || '',
         boxCode: boxVal,
-        gmNumber: gmVal,
         reasons: veerSelectedReasons.join(', '),
         itemsJson: JSON.stringify(veerItems),
         photosJson: JSON.stringify(veerPhotos)
