@@ -73,6 +73,35 @@
                         <span class="zone-title">Отгрузка</span>
                         <span class="zone-desc">Контроль при отправке</span>
                     </button>
+                    <button class="zone-btn" data-zone="Веерная сортировка">
+                        <span class="zone-icon">🔀</span>
+                        <span class="zone-title">Веерная сортировка</span>
+                        <span class="zone-desc">Распределение товаров по ячейкам</span>
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2.1 ЭКРАН ВЫБОРА ПОД-ЗОНЫ ВЕЕРНОЙ СОРТИРОВКИ -->
+        <section id="veerSubzoneScreen" class="screen">
+            <div class="card select-card">
+                <div class="log-header">
+                    <button id="veerBackToZonesBtn" class="btn-back">⬅️ Назад к зонам</button>
+                </div>
+                <h2>Веерная сортировка</h2>
+                <p class="subtitle">Выберите под-зону</p>
+
+                <div class="zone-grid">
+                    <button class="zone-btn veer-subzone-btn" data-subtype="Выявление проблем">
+                        <span class="zone-icon">🔎</span>
+                        <span class="zone-title">Выявление проблем</span>
+                        <span class="zone-desc">Фиксация проблем при сортировке</span>
+                    </button>
+                    <button class="zone-btn veer-subzone-btn" data-subtype="РПЗ веерка">
+                        <span class="zone-icon">📋</span>
+                        <span class="zone-title">РПЗ веерка</span>
+                        <span class="zone-desc">Решение проблем РПЗ</span>
+                    </button>
                 </div>
             </div>
         </section>
@@ -332,6 +361,76 @@
                         </div>
                     </div>
 
+
+                    <!-- ============================================== -->
+                    <!-- РЕЖИМ ВЕЕРНАЯ СОРТИРОВКА (каркас, поля — позже) -->
+                    <!-- ============================================== -->
+                    <div class="veer-only">
+                        <h3 class="step-title" id="veerTitle">Веерная сортировка</h3>
+
+                        <!-- ========== ВЫЯВЛЕНИЕ ПРОБЛЕМ ========== -->
+                        <div class="veer-detect-only">
+                            <p class="step-subtitle">Укажите короб, ГМ или товар, причину и приложите фото</p>
+
+                            <!-- Короб -->
+                            <div class="input-group" id="veerBoxGroup">
+                                <label for="veerBoxInput">Короб</label>
+                                <div class="input-wrapper">
+                                    <input type="text" id="veerBoxInput" placeholder="Отсканируйте короб" autocomplete="off">
+                                    <button type="button" class="clear-btn">&times;</button>
+                                </div>
+                                <div id="veerBoxError" class="error-message"></div>
+                            </div>
+
+                            <!-- Номер ГМ -->
+                            <div class="input-group" id="veerGmGroup">
+                                <label for="veerGmInput">Номер ГМ</label>
+                                <div class="input-wrapper">
+                                    <input type="text" id="veerGmInput" placeholder="Введите или отсканируйте номер ГМ" autocomplete="off">
+                                    <button type="button" class="clear-btn">&times;</button>
+                                </div>
+                                <div id="veerGmError" class="error-message"></div>
+                            </div>
+                            <p class="veer-hint">Обязательно хотя бы одно: короб, ГМ или ШК товара</p>
+
+                            <!-- Причины -->
+                            <div class="input-group" id="veerReasonsGroup">
+                                <label>В чём проблема?</label>
+                                <div id="veerReasonsContainer" class="quick-options-grid veer-reasons-grid"></div>
+                                <div id="veerReasonsError" class="error-message"></div>
+                            </div>
+
+                            <!-- ШК товаров (необязательно) -->
+                            <div class="input-group" id="veerItemGroup">
+                                <label for="veerItemInput">ШК товара <span class="veer-muted">(можно несколько)</span></label>
+                                <div class="input-wrapper" style="display: flex; gap: 8px;">
+                                    <div style="position: relative; flex: 1;">
+                                        <input type="text" id="veerItemInput" inputmode="numeric" pattern="[0-9]*" placeholder="Отсканируйте ШК товара" autocomplete="off" style="width: 100%;">
+                                        <button type="button" class="clear-btn">&times;</button>
+                                    </div>
+                                    <button type="button" id="veerAddItemBtn" class="btn btn-secondary veer-add-btn">➕</button>
+                                </div>
+                                <div id="veerItemError" class="error-message"></div>
+                                <div id="veerItemsList" class="added-items-list hidden" style="margin-top: 10px;"></div>
+                            </div>
+
+                            <!-- Фото -->
+                            <div class="input-group" id="veerPhotoGroup">
+                                <label>Фото <span class="veer-required">*</span> <span class="veer-muted">(до 5 шт.)</span></label>
+                                <input type="file" id="veerPhotoInput" accept="image/*" capture="environment" multiple style="display: none;">
+                                <button type="button" id="veerPhotoBtn" class="btn btn-secondary veer-photo-btn">📷 Сделать / загрузить фото</button>
+                                <div id="veerPhotoPreview" class="veer-photo-preview"></div>
+                                <div id="veerPhotoError" class="error-message"></div>
+                            </div>
+
+                            <button type="button" id="veerDetectSubmitBtn" class="btn btn-primary btn-block">📤 Отправить</button>
+                        </div>
+
+                        <!-- ========== РПЗ ВЕЕРКА (каркас) ========== -->
+                        <div class="veer-rpz-only">
+                            <p class="step-subtitle">Поля и решения будут добавлены</p>
+                        </div>
+                    </div>
 
                     <!-- ============================================== -->
                     <!-- РЕЖИМ ПОЗАКАЗНАЯ: ОКНО ПРИЁМКИ (Step 1) -->

@@ -21,6 +21,7 @@ const CONFIG = {
 let currentUser = null;
 let currentZone = null;
 let currentPozakaznayaSubtype = 'Сборка';
+let currentVeerSubtype = 'Выявление проблем';
 let currentInputType = 'item'; // 'item' или 'box'
 let selectedProblem = null;
 let soundEnabled = true;
@@ -140,7 +141,115 @@ document.addEventListener('DOMContentLoaded', () => {
     
     // Запуск фоновой проверки смены каждые 10 секунд
     setInterval(checkSessionExpiry, 10000);
+
+    // Фоновая синхронизация оффлайн-очереди при старте и появлении сети
+    updateOfflineQueueStatusBadge();
+    setInterval(syncOfflineQueue, 8000);
+    window.addEventListener('online', syncOfflineQueue);
 });
+
+// --- ЛОКАЛЬНАЯ ОФФЛАЙН-ОЧЕРЕДЬ И АВТОМАТИЧЕСКАЯ СИНХРОНИЗАЦИЯ ---
+function getPendingQueue() {
+    try {
+        return JSON.parse(localStorage.getItem('pending_records_queue') || '[]');
+    } catch (e) {
+        return [];
+    }
+}
+
+function addToOfflineQueue(action, payload) {
+    try {
+        const queue = getPendingQueue();
+        queue.push({
+            id: Date.now() + '_' + Math.random().toString(36).substring(2, 7),
+            action: action,
+            payload: payload,
+            createdAt: new Date().toLocaleTimeString('ru-RU')
+        });
+        localStorage.setItem('pending_records_queue', JSON.stringify(queue));
+        updateOfflineQueueStatusBadge();
+        return true;
+    } catch (e) {
+        console.error('Ошибка сохранения в оффлайн-очередь:', e);
+        return false;
+    }
+}
+
+function updateOfflineQueueStatusBadge() {
+    const queue = getPendingQueue();
+    let badge = document.getElementById('offlineSyncBadge');
+    if (!badge) {
+        badge = document.createElement('div');
+        badge.id = 'offlineSyncBadge';
+        badge.style.position = 'fixed';
+        badge.style.bottom = '15px';
+        badge.style.right = '15px';
+        badge.style.padding = '8px 14px';
+        badge.style.borderRadius = '20px';
+        badge.style.fontSize = '12px';
+        badge.style.fontWeight = 'bold';
+        badge.style.zIndex = '9999';
+        badge.style.boxShadow = '0 4px 12px rgba(0,0,0,0.4)';
+        badge.style.transition = 'all 0.3s ease';
+        badge.style.backdropFilter = 'blur(8px)';
+        document.body.appendChild(badge);
+    }
+
+    if (queue.length > 0) {
+        badge.style.display = 'block';
+        badge.style.background = 'linear-gradient(135deg, #ff9800, #f57c00)';
+        badge.style.color = '#fff';
+        badge.innerHTML = `⏳ Ожидают отправки: <b>${queue.length}</b>`;
+    } else {
+        badge.style.display = 'none';
+    }
+}
+
+let isSyncingQueue = false;
+function syncOfflineQueue() {
+    if (isSyncingQueue || CONFIG.isDemoMode || !navigator.onLine) return;
+
+    const queue = getPendingQueue();
+    if (queue.length === 0) {
+        updateOfflineQueueStatusBadge();
+        return;
+    }
+
+    isSyncingQueue = true;
+    const item = queue[0];
+
+    fetch(CONFIG.apiHostUrl, {
+        method: 'POST',
+        mode: 'cors',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(item.payload)
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success) {
+            const currentQueue = getPendingQueue();
+            currentQueue.shift();
+            localStorage.setItem('pending_records_queue', JSON.stringify(currentQueue));
+            updateOfflineQueueStatusBadge();
+            console.log(`[Очередь] Запись ${item.id} успешно отправлена.`);
+            updateStatus(`Фоновая синхронизация: осталось ${currentQueue.length} зап.`, 'success');
+            isSyncingQueue = false;
+
+            if (currentQueue.length > 0) {
+                setTimeout(syncOfflineQueue, 600);
+            } else {
+                setTimeout(() => loadHistory(), 200);
+            }
+        } else {
+            console.warn('[Очередь] Сервер ответил с ошибкой при синхронизации:', data.message);
+            isSyncingQueue = false;
+        }
+    })
+    .catch(err => {
+        console.warn('[Очередь] Сбой сети при фоновой отправке, повторим позже...', err);
+        isSyncingQueue = false;
+    });
+}
 
 // Настройка звукового переключателя
 function initSound() {
@@ -334,6 +443,11 @@ function focusBarcode() {
     } else if (currentZone === 'Отгрузка') {
         const input = document.getElementById('otgruzkaItemInput');
         if (input) input.focus();
+    } else if (currentZone === 'Веерная сортировка') {
+        if (currentVeerSubtype === 'Выявление проблем') {
+            const input = document.getElementById('veerBoxInput');
+            if (input) input.focus();
+        }
     } else {
         const input = document.getElementById('barcodeInput');
         if (input) input.focus();
@@ -371,11 +485,12 @@ function setupEventListeners() {
     });
 
     // 2. Кнопки зон
-    document.querySelectorAll('.zone-btn').forEach(btn => {
+    document.querySelectorAll('#zoneScreen .zone-btn').forEach(btn => {
         btn.addEventListener('click', (e) => {
             const button = e.currentTarget;
             currentZone = button.getAttribute('data-zone');
             document.getElementById('activeZoneBadge').textContent = `Зона: ${currentZone}`;
+            document.getElementById('backToZonesBtn').textContent = '⬅️ Назад к зонам';
 
             const recordForm = document.getElementById('recordForm');
             if (currentZone === 'Позаказная') {
@@ -387,6 +502,10 @@ function setupEventListeners() {
             } else if (currentZone === 'Отгрузка') {
                 recordForm.setAttribute('data-flow-mode', 'otgruzka');
                 resetOtgruzkaForm();
+            } else if (currentZone === 'Веерная сортировка') {
+                // Сначала выбор под-зоны на отдельном экране
+                showScreen('veerSubzoneScreen');
+                return;
             } else {
                 recordForm.setAttribute('data-flow-mode', 'standard');
                 resetLoggingForm();
@@ -400,7 +519,11 @@ function setupEventListeners() {
 
     // Возврат из фиксации к зонам
     document.getElementById('backToZonesBtn').addEventListener('click', () => {
-        showScreen('zoneScreen');
+        if (currentZone === 'Веерная сортировка') {
+            showScreen('veerSubzoneScreen');
+        } else {
+            showScreen('zoneScreen');
+        }
     });
 
     // 3. Выбор типа ввода (Товар / Короб)
@@ -469,6 +592,26 @@ function setupEventListeners() {
         qtyInput.value = val + 1;
     });
 
+    // --- ВЕЕРНАЯ СОРТИРОВКА: выбор под-зоны ---
+    document.querySelectorAll('.veer-subzone-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const subtype = e.currentTarget.getAttribute('data-subtype');
+            setVeerSubtype(subtype);
+            const form = document.getElementById('recordForm');
+            form.setAttribute('data-flow-mode', 'veer');
+            form.setAttribute('data-veer-subtype', subtype === 'РПЗ веерка' ? 'rpz' : 'detect');
+            if (subtype === 'Выявление проблем') resetVeerDetectForm();
+            showScreen('loggingScreen');
+            loadHistory();
+            renderConfigOptions();
+
+        });
+    });
+    document.getElementById('veerBackToZonesBtn').addEventListener('click', () => {
+        showScreen('zoneScreen');
+    });
+    initVeerDetect();
+
     // --- ОБРАБОТЧИКИ ДЛЯ ЗОНЫ ПОЗАКАЗНАЯ ---
     const byOrderBoxInput = document.getElementById('byOrderBoxInput');
     const byOrderItemInput = document.getElementById('byOrderItemInput');
@@ -478,7 +621,7 @@ function setupEventListeners() {
     const byOrderBackBtn = document.getElementById('byOrderBackBtn');
 
     // Под-режимы Позаказной (Сборка / Сорт. 1 / Сорт. 2)
-    const subtypeBtns = document.querySelectorAll('.subtype-btn');
+    const subtypeBtns = document.querySelectorAll('.by-order-acceptance-only .subtype-btn');
     const byOrderBoxLabel = document.getElementById('byOrderBoxLabel');
     subtypeBtns.forEach(btn => {
         btn.addEventListener('click', (e) => {
@@ -1024,7 +1167,7 @@ function resetByOrderForm(keepBoxCode = false) {
 
     // Сбрасываем выбранный подтип
     currentPozakaznayaSubtype = 'Сборка';
-    const subtypeBtns = document.querySelectorAll('.subtype-btn');
+    const subtypeBtns = document.querySelectorAll('.by-order-acceptance-only .subtype-btn');
     subtypeBtns.forEach(btn => {
         if (btn.getAttribute('data-subtype') === 'Сборка') {
             btn.classList.add('active');
@@ -1325,6 +1468,327 @@ function renderOtgruzkaActions() {
     });
 }
 
+// Установка под-зоны Веерной сортировки
+function setVeerSubtype(subtype) {
+    currentVeerSubtype = subtype;
+    const badge = document.getElementById('activeZoneBadge');
+    if (badge) badge.textContent = `Зона: Веерная сортировка · ${subtype}`;
+    const title = document.getElementById('veerTitle');
+    if (title) title.textContent = subtype;
+    const backBtn = document.getElementById('backToZonesBtn');
+    if (backBtn) backBtn.textContent = '⬅️ Назад к под-зонам';
+    selectedProblem = null;
+}
+
+// ==============================================
+// ВЕЕРНАЯ СОРТИРОВКА: ВЫЯВЛЕНИЕ ПРОБЛЕМ
+// ==============================================
+const VEER_REASONS = [
+    { name: 'Короб не на своей парковке', icon: '🅿️' },
+    { name: 'Короб без номера ГМ', icon: '🏷️' },
+    { name: 'Не хватает товара', icon: '🧩' },
+    { name: 'Лишний товар в ГМ', icon: '➕' },
+    { name: 'Проблемный товар', icon: '⚠️' }
+];
+const VEER_MAX_PHOTOS = 5;
+const VEER_PHOTO_MAX_SIDE = 1280;
+const VEER_PHOTO_QUALITY = 0.7;
+
+let veerSelectedReasons = [];
+let veerItems = [];   // [{ barcode, qty }]
+let veerPhotos = [];  // [dataURL jpeg]
+let veerSending = false;
+
+function initVeerDetect() {
+    const boxInput = document.getElementById('veerBoxInput');
+    const gmInput = document.getElementById('veerGmInput');
+    const itemInput = document.getElementById('veerItemInput');
+    const photoInput = document.getElementById('veerPhotoInput');
+    if (!boxInput) return;
+
+    renderVeerReasons();
+
+    [boxInput, gmInput].forEach(inp => {
+        inp.addEventListener('input', () => {
+            const conv = convertCyrillicToLatinLayout(inp.value);
+            if (conv !== inp.value) inp.value = conv;
+            setVeerFieldError('veerBoxGroup', 'veerBoxError', '');
+            setVeerFieldError('veerGmGroup', 'veerGmError', '');
+        });
+    });
+    boxInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (boxInput.value.trim()) { playSound('success'); gmInput.focus(); }
+        }
+    });
+    gmInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); itemInput.focus(); }
+    });
+
+    itemInput.addEventListener('input', () => setVeerFieldError('veerItemGroup', 'veerItemError', ''));
+    itemInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); addVeerItem(); }
+    });
+    document.getElementById('veerAddItemBtn').addEventListener('click', addVeerItem);
+
+    document.getElementById('veerPhotoBtn').addEventListener('click', () => photoInput.click());
+    photoInput.addEventListener('change', async () => {
+        const files = Array.from(photoInput.files || []);
+        photoInput.value = '';
+        for (const file of files) {
+            if (veerPhotos.length >= VEER_MAX_PHOTOS) {
+                updateStatus(`Максимум ${VEER_MAX_PHOTOS} фото`, 'warning');
+                break;
+            }
+            try {
+                veerPhotos.push(await compressVeerPhoto(file));
+            } catch (err) {
+                console.error('Ошибка обработки фото:', err);
+                updateStatus('Не удалось обработать фото', 'error');
+            }
+        }
+        setVeerFieldError('veerPhotoGroup', 'veerPhotoError', '');
+        renderVeerPhotos();
+    });
+
+    document.getElementById('veerDetectSubmitBtn').addEventListener('click', submitVeerDetection);
+}
+
+function setVeerFieldError(groupId, errorId, text) {
+    const g = document.getElementById(groupId);
+    const e = document.getElementById(errorId);
+    if (g) g.classList.toggle('invalid', !!text);
+    if (e) e.textContent = text;
+}
+
+function renderVeerReasons() {
+    const c = document.getElementById('veerReasonsContainer');
+    if (!c) return;
+    c.innerHTML = '';
+    VEER_REASONS.forEach(r => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'option-btn veer-reason-btn';
+        if (veerSelectedReasons.includes(r.name)) btn.classList.add('picked');
+        btn.innerHTML = `<span class="option-icon">${r.icon}</span> ${r.name}`;
+        btn.addEventListener('click', () => {
+            // Только одна причина: выбор новой снимает предыдущую
+            veerSelectedReasons = [r.name];
+            c.querySelectorAll('.veer-reason-btn').forEach(b => b.classList.remove('picked'));
+            btn.classList.add('picked');
+            setVeerFieldError('veerReasonsGroup', 'veerReasonsError', '');
+        });
+        c.appendChild(btn);
+    });
+}
+
+function addVeerItem() {
+    const input = document.getElementById('veerItemInput');
+    const val = input.value.trim();
+    if (!val) return;
+    if (!/^\d{13}$/.test(val)) {
+        setVeerFieldError('veerItemGroup', 'veerItemError', 'ШК товара введен не правильно');
+        playSound('error');
+        return;
+    }
+    const existing = veerItems.find(i => i.barcode === val);
+    if (existing) existing.qty += 1; else veerItems.push({ barcode: val, qty: 1 });
+    input.value = '';
+    input.focus();
+    playSound('success');
+    setVeerFieldError('veerBoxGroup', 'veerBoxError', '');
+    setVeerFieldError('veerGmGroup', 'veerGmError', '');
+    renderVeerItems();
+}
+
+function renderVeerItems() {
+    const list = document.getElementById('veerItemsList');
+    if (!list) return;
+    list.innerHTML = '';
+    list.classList.toggle('hidden', veerItems.length === 0);
+    veerItems.forEach((item, idx) => {
+        const row = document.createElement('div');
+        row.className = 'added-item-row';
+        row.innerHTML = `
+            <div class="added-item-details">
+                <span class="added-item-barcode">${item.barcode}</span>
+                <span class="added-item-meta">Кол-во: ${item.qty}</span>
+            </div>
+            <button type="button" class="added-item-remove" title="Удалить">✕</button>`;
+        row.querySelector('button').addEventListener('click', () => {
+            veerItems.splice(idx, 1);
+            renderVeerItems();
+        });
+        list.appendChild(row);
+    });
+}
+
+function compressVeerPhoto(file) {
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            let { width, height } = img;
+            const scale = Math.min(1, VEER_PHOTO_MAX_SIDE / Math.max(width, height));
+            width = Math.round(width * scale);
+            height = Math.round(height * scale);
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+            URL.revokeObjectURL(url);
+            resolve(canvas.toDataURL('image/jpeg', VEER_PHOTO_QUALITY));
+        };
+        img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
+        img.src = url;
+    });
+}
+
+function renderVeerPhotos() {
+    const c = document.getElementById('veerPhotoPreview');
+    if (!c) return;
+    c.innerHTML = '';
+    veerPhotos.forEach((src, idx) => {
+        const d = document.createElement('div');
+        d.className = 'veer-photo-thumb';
+        d.innerHTML = `<img src="${src}" alt="фото ${idx + 1}"><button type="button" title="Удалить">✕</button>`;
+        d.querySelector('button').addEventListener('click', () => {
+            veerPhotos.splice(idx, 1);
+            renderVeerPhotos();
+        });
+        c.appendChild(d);
+    });
+    const btn = document.getElementById('veerPhotoBtn');
+    if (btn) {
+        btn.textContent = veerPhotos.length
+            ? `📷 Добавить ещё фото (${veerPhotos.length}/${VEER_MAX_PHOTOS})`
+            : '📷 Сделать / загрузить фото';
+        btn.disabled = veerPhotos.length >= VEER_MAX_PHOTOS;
+    }
+}
+
+function resetVeerDetectForm() {
+    ['veerBoxInput', 'veerGmInput', 'veerItemInput'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    veerSelectedReasons = [];
+    veerItems = [];
+    veerPhotos = [];
+    [['veerBoxGroup', 'veerBoxError'], ['veerGmGroup', 'veerGmError'], ['veerReasonsGroup', 'veerReasonsError'],
+     ['veerItemGroup', 'veerItemError'], ['veerPhotoGroup', 'veerPhotoError']]
+        .forEach(([g, e]) => setVeerFieldError(g, e, ''));
+    renderVeerReasons();
+    renderVeerItems();
+    renderVeerPhotos();
+}
+
+function setVeerSending(flag) {
+    veerSending = flag;
+    const btn = document.getElementById('veerDetectSubmitBtn');
+    if (btn) {
+        btn.disabled = flag;
+        btn.textContent = flag ? '⏳ Отправка...' : '📤 Отправить';
+    }
+}
+
+function submitVeerDetection() {
+    if (veerSending) return;
+
+    const boxVal = document.getElementById('veerBoxInput').value.trim();
+    const gmVal = document.getElementById('veerGmInput').value.trim();
+
+    // Если в поле ШК остался несохранённый ШК — добавляем его
+    if (document.getElementById('veerItemInput').value.trim()) addVeerItem();
+
+    let ok = true;
+    if (!boxVal && !gmVal && veerItems.length === 0) {
+        const msg = 'Укажите короб, номер ГМ или ШК товара';
+        setVeerFieldError('veerBoxGroup', 'veerBoxError', msg);
+        setVeerFieldError('veerGmGroup', 'veerGmError', msg);
+        setVeerFieldError('veerItemGroup', 'veerItemError', msg);
+        ok = false;
+    }
+    if (veerSelectedReasons.length === 0) {
+        setVeerFieldError('veerReasonsGroup', 'veerReasonsError', 'Выберите проблему');
+        ok = false;
+    }
+    if (veerPhotos.length === 0) {
+        setVeerFieldError('veerPhotoGroup', 'veerPhotoError', 'Добавьте хотя бы одно фото');
+        ok = false;
+    }
+    if (/не правильно/.test(document.getElementById('veerItemError').textContent)) ok = false;
+
+    if (!ok) {
+        playSound('error');
+        updateStatus('Заполните обязательные поля!', 'error');
+        return;
+    }
+
+    const payload = {
+        action: 'addVeerDetection',
+        employeeId: currentUser.id,
+        employeeName: currentUser.name,
+        employeeShift: currentUser.shift || '',
+        boxCode: boxVal,
+        gmNumber: gmVal,
+        reasons: veerSelectedReasons.join(', '),
+        itemsJson: JSON.stringify(veerItems),
+        photosJson: JSON.stringify(veerPhotos)
+    };
+
+    const onDone = (msg, type) => {
+        setVeerSending(false);
+        playSound(type === 'error' ? 'error' : 'success');
+        updateStatus(msg, type);
+        if (type !== 'error') {
+            resetVeerDetectForm();
+            setTimeout(() => document.getElementById('veerBoxInput').focus(), 100);
+        }
+    };
+
+    if (CONFIG.isDemoMode) {
+        setTimeout(() => onDone('Проблемный короб зафиксирован (Демо-режим)', 'success'), 300);
+        return;
+    }
+
+    setVeerSending(true);
+    updateStatus('Отправка фото и данных...', '');
+
+    const send = (retriesLeft = 3, delay = 1500) => {
+        fetch(CONFIG.apiHostUrl, {
+            method: 'POST',
+            mode: 'cors',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams(payload)
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) {
+                onDone('✅ Проблемный короб зафиксирован!', 'success');
+            } else if (retriesLeft > 0) {
+                setTimeout(() => send(retriesLeft - 1, delay * 1.5), delay);
+            } else {
+                onDone(data.message || 'Ошибка сохранения', 'error');
+            }
+        })
+        .catch(err => {
+            if (retriesLeft > 0) {
+                setTimeout(() => send(retriesLeft - 1, delay * 1.5), delay);
+            } else if (addToOfflineQueue('addVeerDetection', payload)) {
+                onDone('⚠️ Нет сети. Запись с фото сохранена на устройстве, отправится в фоне.', 'warning');
+                setTimeout(syncOfflineQueue, 800);
+            } else {
+                setVeerSending(false);
+                playSound('error');
+                updateStatus('❌ Нет сети и не хватает памяти для фото. Данные не потеряны — повторите отправку позже.', 'error');
+            }
+        });
+    };
+    send();
+}
+
 // --- ОТПРАВКА ДАННЫХ В GOOGLE ТАБЛИЦУ ---
 function submitRecord(actionName, isConfirmed = false) {
     // 1. Валидация
@@ -1521,39 +1985,59 @@ function submitRecord(actionName, isConfirmed = false) {
                 setTimeout(() => loadHistory(), 200);
             }, 300);
         } else {
-            // Отправляем одной пакетной операцией (addRecords)
-            fetch(CONFIG.apiHostUrl, {
-                method: 'POST',
-                mode: 'cors',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: new URLSearchParams({
-                    action: 'addRecords',
-                    employeeId: currentUser.id,
-                    employeeName: currentUser.name,
-                    recordsJson: JSON.stringify(recordsToSave)
+            // Отправляем одной пакетной операцией (addRecords) с умным повтором и оффлайн-очередью
+            const payload = {
+                action: 'addRecords',
+                employeeId: currentUser.id,
+                employeeName: currentUser.name,
+                recordsJson: JSON.stringify(recordsToSave)
+            };
+
+            const sendBatchRequest = (retriesLeft = 4, delay = 1000) => {
+                fetch(CONFIG.apiHostUrl, {
+                    method: 'POST',
+                    mode: 'cors',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams(payload)
                 })
-            })
-            .then(response => response.json())
-            .then(data => {
-                toggleFormControls(false);
-                if (data.success) {
-                    playSound('success');
-                    updateStatus('Все записи успешно сохранены в Google Sheets!', 'success');
-                    addedItems = [];
-                    renderAddedItemsList();
-                    resetFormAfterSubmit();
-                    setTimeout(() => loadHistory(), 200);
-                } else {
-                    playSound('error');
-                    updateStatus(data.message || 'Ошибка сохранения', 'error');
-                }
-            })
-            .catch(err => {
-                toggleFormControls(false);
-                playSound('error');
-                updateStatus('Ошибка сети при отправке записей.', 'error');
-                console.error('Ошибка записи (Позаказная):', err);
-            });
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success) {
+                        toggleFormControls(false);
+                        playSound('success');
+                        updateStatus('Все записи успешно сохранены в Google Sheets!', 'success');
+                        addedItems = [];
+                        renderAddedItemsList();
+                        resetFormAfterSubmit();
+                        setTimeout(() => loadHistory(), 200);
+                    } else if (retriesLeft > 0) {
+                        console.warn(`Сервер занят/очередь, повтор пакетной отправки через ${delay}мс...`);
+                        setTimeout(() => sendBatchRequest(retriesLeft - 1, delay * 1.5), delay);
+                    } else {
+                        toggleFormControls(false);
+                        playSound('error');
+                        updateStatus(data.message || 'Ошибка сохранения', 'error');
+                    }
+                })
+                .catch(err => {
+                    if (retriesLeft > 0) {
+                        console.warn(`Сбой сети, повтор отправки... (осталось попыток: ${retriesLeft})`);
+                        setTimeout(() => sendBatchRequest(retriesLeft - 1, delay * 1.5), delay);
+                    } else {
+                        // Все 4 попытки провалились - сохраняем в локальную очередь
+                        addToOfflineQueue('addRecords', payload);
+                        toggleFormControls(false);
+                        playSound('success');
+                        updateStatus('⚠️ Запись сохранена на устройстве (нет сети). Отправка продолжится в фоне.', 'warning');
+                        addedItems = [];
+                        renderAddedItemsList();
+                        resetFormAfterSubmit();
+                        setTimeout(syncOfflineQueue, 800);
+                    }
+                });
+            };
+
+            sendBatchRequest(4, 1000);
         }
     } else {
         // Обычная отправка (Потоварка, Отгрузка и др.)
@@ -1596,27 +2080,29 @@ function submitRecord(actionName, isConfirmed = false) {
                 setTimeout(() => loadHistory(), 200);
             }, 300);
         } else {
-            // Отправка запроса с повторной попыткой при случайном сбое сети или временной занятости
-            const sendRequest = (retries = 2) => {
+            // Отправка одиночной записи с экспоненциальными повторами и резервным оффлайн-сохранением
+            const payload = {
+                action: 'addRecord',
+                employeeId: recordData.employeeId,
+                employeeName: recordData.employeeName,
+                employeeShift: recordData.employeeShift,
+                zone: recordData.zone,
+                inputType: recordData.inputType,
+                barcode: recordData.barcode,
+                problem: recordData.problem,
+                qty: recordData.qty,
+                actionTaken: recordData.actionTaken,
+                boxCode: recordData.boxCode,
+                orderId: recordData.orderId,
+                gmNumber: recordData.gmNumber
+            };
+
+            const sendRequest = (retriesLeft = 4, delay = 1000) => {
                 fetch(CONFIG.apiHostUrl, {
                     method: 'POST',
                     mode: 'cors',
                     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: new URLSearchParams({
-                        action: 'addRecord',
-                        employeeId: recordData.employeeId,
-                        employeeName: recordData.employeeName,
-                        employeeShift: recordData.employeeShift,
-                        zone: recordData.zone,
-                        inputType: recordData.inputType,
-                        barcode: recordData.barcode,
-                        problem: recordData.problem,
-                        qty: recordData.qty,
-                        actionTaken: recordData.actionTaken,
-                        boxCode: recordData.boxCode,
-                        orderId: recordData.orderId,
-                        gmNumber: recordData.gmNumber
-                    })
+                    body: new URLSearchParams(payload)
                 })
                 .then(response => response.json())
                 .then(data => {
@@ -1626,9 +2112,9 @@ function submitRecord(actionName, isConfirmed = false) {
                         updateStatus('Запись успешно отправлена в Google Sheets!', 'success');
                         resetFormAfterSubmit();
                         setTimeout(() => loadHistory(), 200);
-                    } else if (retries > 0) {
-                        console.warn('Сервер ответил с ошибкой, повтор...', data.message);
-                        setTimeout(() => sendRequest(retries - 1), 600);
+                    } else if (retriesLeft > 0) {
+                        console.warn(`Сервер ответил с ошибкой/занят, повтор через ${delay}мс...`, data.message);
+                        setTimeout(() => sendRequest(retriesLeft - 1, delay * 1.5), delay);
                     } else {
                         toggleFormControls(false);
                         playSound('error');
@@ -1636,19 +2122,22 @@ function submitRecord(actionName, isConfirmed = false) {
                     }
                 })
                 .catch(err => {
-                    if (retries > 0) {
-                        console.warn('Повторная попытка отправки...');
-                        setTimeout(() => sendRequest(retries - 1), 800);
+                    if (retriesLeft > 0) {
+                        console.warn(`Сбой сети, повторная попытка... Осталось: ${retriesLeft}`);
+                        setTimeout(() => sendRequest(retriesLeft - 1, delay * 1.5), delay);
                     } else {
+                        // Если все повторы сбойнули из-за сети - сохраняем локально на устройстве
+                        addToOfflineQueue('addRecord', payload);
                         toggleFormControls(false);
-                        playSound('error');
-                        updateStatus('Ошибка сети при отправке записей.', 'error');
-                        console.error('Ошибка записи:', err);
+                        playSound('success');
+                        updateStatus('⚠️ Запись сохранена на устройстве (нет сети). Отправка продолжится в фоне.', 'warning');
+                        resetFormAfterSubmit();
+                        setTimeout(syncOfflineQueue, 800);
                     }
                 });
             };
 
-            sendRequest(2);
+            sendRequest(4, 1000);
         }
     }
 }

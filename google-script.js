@@ -32,7 +32,21 @@ function handleRequest(e) {
   var action = parameter.action;
   var response = { success: false, message: "Действие не указано" };
 
+  var lock = LockService.getScriptLock();
+  var lockAcquired = false;
+
   try {
+    // Для операций записи запрашиваем блокировку до 30 сек, чтобы исключить конфликты параллельных записей
+    if (action === "addRecord" || action === "addRecords" || action === "addVeerDetection") {
+      lockAcquired = lock.tryLock(30000);
+      if (!lockAcquired) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          message: "Сервер перегружен одновременными запросами. Запись поставлена в очередь."
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+    }
+
     var ss = SpreadsheetApp.getActiveSpreadsheet();
 
     // Автоматическая инициализация структуры при необходимости
@@ -150,6 +164,9 @@ function handleRequest(e) {
         response = { success: true, message: "Запись успешно добавлена" };
       }
 
+    } else if (action === "addVeerDetection") {
+      response = addVeerDetection(ss, parameter);
+
     } else if (action === "getHistory") {
       var logSheet = ss.getSheetByName("Log");
       var lastRow = logSheet ? logSheet.getLastRow() : 0;
@@ -192,11 +209,134 @@ function handleRequest(e) {
 
   } catch (error) {
     response = { success: false, message: "Ошибка сервера: " + error.toString() };
+  } finally {
+    if (lockAcquired) {
+      lock.releaseLock();
+    }
   }
 
   // Возвращаем результат в формате JSON с заголовками CORS
   return ContentService.createTextOutput(JSON.stringify(response))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ==============================================
+// ВЕЕРНАЯ СОРТИРОВКА: ВЫЯВЛЕНИЕ ПРОБЛЕМ
+// ==============================================
+var VEER_SHEET_NAME = "Веерка";
+var VEER_PHOTO_FOLDER_NAME = "РПЗ веерка — фото";
+var VEER_HEADERS = [
+  "ID записи",          // A
+  "Дата",               // B
+  "Время",              // C
+  "День/Ночь",          // D
+  "ID Сотрудника",      // E
+  "Смена",              // F
+  "ФИО сотрудника",     // G
+  "Короб",              // H
+  "Номер ГМ",           // I
+  "Причины",            // J
+  "ШК товаров",         // K
+  "Кол-во товаров",     // L
+  "Фото",               // M
+  "Статус"              // N
+];
+
+function getVeerSheet(ss) {
+  var sheet = ss.getSheetByName(VEER_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(VEER_SHEET_NAME);
+    sheet.appendRow(VEER_HEADERS);
+    sheet.getRange(1, 1, 1, VEER_HEADERS.length)
+      .setBackground("#7f3eff").setFontColor("#ffffff").setFontWeight("bold");
+    sheet.setFrozenRows(1);
+    sheet.autoResizeColumns(1, VEER_HEADERS.length);
+  }
+  return sheet;
+}
+
+function getVeerPhotoFolder() {
+  var props = PropertiesService.getScriptProperties();
+  var folderId = props.getProperty("VEER_PHOTO_FOLDER_ID");
+  if (folderId) {
+    try {
+      return DriveApp.getFolderById(folderId);
+    } catch (e) {
+      // папку удалили — создадим заново
+    }
+  }
+  var folder = DriveApp.createFolder(VEER_PHOTO_FOLDER_NAME);
+  props.setProperty("VEER_PHOTO_FOLDER_ID", folder.getId());
+  return folder;
+}
+
+function saveVeerPhotos(photos, recordId) {
+  if (!photos || !photos.length) return [];
+  var folder = getVeerPhotoFolder();
+  var urls = [];
+  for (var i = 0; i < photos.length; i++) {
+    var dataUrl = String(photos[i] || "");
+    var comma = dataUrl.indexOf(",");
+    if (comma === -1) continue;
+    var bytes = Utilities.base64Decode(dataUrl.substring(comma + 1));
+    var blob = Utilities.newBlob(bytes, "image/jpeg", recordId + "_" + (i + 1) + ".jpg");
+    var file = folder.createFile(blob);
+    try {
+      file.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (e) {
+      // если доменный доступ запрещён политикой — оставляем как есть
+    }
+    urls.push(file.getUrl());
+  }
+  return urls;
+}
+
+function addVeerDetection(ss, p) {
+  var tz = Session.getScriptTimeZone();
+  var now = new Date();
+  var hour = Number(Utilities.formatDate(now, tz, "H"));
+  var recordId = "VS-" + Utilities.formatDate(now, tz, "yyyyMMdd-HHmmss") + "-" +
+                 Math.random().toString(36).substring(2, 6).toUpperCase();
+
+  var items = [];
+  try { items = JSON.parse(p.itemsJson || "[]"); } catch (e) { items = []; }
+  var photos = [];
+  try { photos = JSON.parse(p.photosJson || "[]"); } catch (e) { photos = []; }
+
+  if (!p.boxCode && !p.gmNumber && !items.length) {
+    return { success: false, message: "Не указан короб, номер ГМ или ШК товара" };
+  }
+  if (!photos.length) {
+    return { success: false, message: "Не приложено фото" };
+  }
+
+  var photoUrls = saveVeerPhotos(photos, recordId);
+
+  var itemsText = items.map(function (it) {
+    return it.qty > 1 ? it.barcode + " ×" + it.qty : it.barcode;
+  }).join("\n");
+  var itemsQty = items.reduce(function (sum, it) { return sum + (Number(it.qty) || 1); }, 0);
+
+  var sheet = getVeerSheet(ss);
+  var row = [
+    recordId,
+    Utilities.formatDate(now, tz, "dd.MM.yyyy"),
+    Utilities.formatDate(now, tz, "HH:mm:ss"),
+    (hour >= 9 && hour < 21) ? "День" : "Ночь",
+    p.employeeId || "",
+    p.employeeShift || "",
+    p.employeeName || "",
+    p.boxCode || "",
+    p.gmNumber || "",
+    p.reasons || "",
+    itemsText,
+    itemsQty || "",
+    photoUrls.join("\n"),
+    "Выявлено"
+  ];
+  sheet.getRange(sheet.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+
+  return { success: true, message: "Проблемный короб зафиксирован", recordId: recordId };
 }
 
 // Функция автоматической настройки структуры таблицы
@@ -394,7 +534,8 @@ function sendDailyTelegramReport() {
   msg += "⚙️ *Результаты обработки (решения):*\n";
   var hasActions = false;
   for (var act in currentStats.actionStats) {
-    msg += "• " + act + ": *" + currentStats.actionStats[act] + " шт.*\n";
+    var displayAct = (act === "Решено") ? "Решено - передано в отгрузку" : act;
+    msg += "• " + displayAct + ": *" + currentStats.actionStats[act] + " шт.*\n";
     hasActions = true;
   }
   if (!hasActions) msg += "• Нет решений\n";
@@ -693,7 +834,8 @@ function sendOtgruzkaTelegramReport() {
   msg += "⚙️ *Принятые решения:*\n";
   var hasActions = false;
   for (var act in currentStats.actionStats) {
-    msg += "• " + act + ": *" + currentStats.actionStats[act] + " шт.*\n";
+    var displayAct = (act === "Решено") ? "Решено - передано в отгрузку" : act;
+    msg += "• " + displayAct + ": *" + currentStats.actionStats[act] + " шт.*\n";
     hasActions = true;
   }
   if (!hasActions) msg += "• Нет решений\n";
