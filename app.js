@@ -436,8 +436,14 @@ function showScreen(screenId) {
     }
 }
 
+// Потоварка и «РПЗ веерка» используют одну и ту же форму
+function isPotovarkaFlow() {
+    return currentZone === 'Потоварка' ||
+        (currentZone === 'Веерная сортировка' && currentVeerSubtype === 'РПЗ веерка');
+}
+
 function focusBarcode() {
-    if (currentZone === 'Потоварка') {
+    if (isPotovarkaFlow()) {
         const input = document.getElementById('potovarkaItemInput');
         if (input) input.focus();
     } else if (currentZone === 'Отгрузка') {
@@ -598,9 +604,16 @@ function setupEventListeners() {
             const subtype = e.currentTarget.getAttribute('data-subtype');
             setVeerSubtype(subtype);
             const form = document.getElementById('recordForm');
-            form.setAttribute('data-flow-mode', 'veer');
-            form.setAttribute('data-veer-subtype', subtype === 'РПЗ веерка' ? 'rpz' : 'detect');
-            if (subtype === 'Выявление проблем') resetVeerDetectForm();
+            if (subtype === 'РПЗ веерка') {
+                // Форма как в Потоварке: ШК товара + короб + кол-во + проблема + решение
+                form.setAttribute('data-flow-mode', 'potovarka');
+                form.removeAttribute('data-veer-subtype');
+                resetPotovarkaForm();
+            } else {
+                form.setAttribute('data-flow-mode', 'veer');
+                form.setAttribute('data-veer-subtype', 'detect');
+                resetVeerDetectForm();
+            }
             showScreen('loggingScreen');
             loadHistory();
             renderConfigOptions();
@@ -1825,7 +1838,7 @@ function submitRecord(actionName, isConfirmed = false) {
             }
             return;
         }
-    } else if (currentZone === 'Потоварка') {
+    } else if (isPotovarkaFlow()) {
         if (!validatePotovarkaInputs()) {
             playSound('error');
             updateStatus('Данные введены некорректно!', 'error');
@@ -1922,12 +1935,12 @@ function submitRecord(actionName, isConfirmed = false) {
             updateStatus('Добавьте хотя бы один товар в короб!', 'error');
             return;
         }
-    } else if (currentZone === 'Потоварка') {
+    } else if (isPotovarkaFlow()) {
         barcode = document.getElementById('potovarkaItemInput').value.trim();
         boxCode = document.getElementById('potovarkaBoxInput').value.trim();
         qty = parseInt(document.getElementById('potovarkaQtyInput').value) || 1;
         orderId = '';
-        inputType = 'Потоварка';
+        inputType = currentZone === 'Потоварка' ? 'Потоварка' : 'РПЗ веерка';
     } else if (currentZone === 'Отгрузка') {
         barcode = document.getElementById('otgruzkaItemInput').value.trim();
         boxCode = '';
@@ -2180,7 +2193,7 @@ function updateStatus(text, type) {
 function resetLoggingForm(keepBoxCode = false) {
     if (currentZone === 'Позаказная') {
         resetByOrderForm(keepBoxCode);
-    } else if (currentZone === 'Потоварка') {
+    } else if (isPotovarkaFlow()) {
         resetPotovarkaForm(keepBoxCode);
     } else if (currentZone === 'Отгрузка') {
         resetOtgruzkaForm();
