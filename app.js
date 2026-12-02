@@ -447,6 +447,10 @@ function isVeerRpz() {
 }
 
 function focusBarcode() {
+    if (isVeerRpz()) {
+        const wall = document.getElementById('veerRpzWallInput');
+        if (wall && !wall.value.trim()) { wall.focus(); return; }
+    }
     if (isPotovarkaFlow()) {
         const input = document.getElementById('potovarkaItemInput');
         if (input) input.focus();
@@ -455,7 +459,8 @@ function focusBarcode() {
         if (input) input.focus();
     } else if (currentZone === 'Веерная сортировка') {
         if (currentVeerSubtype === 'Выявление проблем') {
-            const input = document.getElementById('veerBoxInput');
+            const wall = document.getElementById('veerWallInput');
+            const input = (wall && !wall.value.trim()) ? wall : document.getElementById('veerBoxInput');
             if (input) input.focus();
         }
     } else {
@@ -614,11 +619,14 @@ function setupEventListeners() {
                 form.setAttribute('data-flow-mode', 'potovarka');
                 form.removeAttribute('data-veer-subtype');
                 form.setAttribute('data-veer-rpz', '1');
+                document.getElementById('veerRpzWallInput').value = '';
+                setVeerFieldError('veerRpzWallGroup', 'veerRpzWallError', '');
                 resetPotovarkaForm();
             } else {
                 form.setAttribute('data-flow-mode', 'veer');
                 form.setAttribute('data-veer-subtype', 'detect');
                 form.removeAttribute('data-veer-rpz');
+                document.getElementById('veerWallInput').value = '';
                 resetVeerDetectForm();
             }
             showScreen('loggingScreen');
@@ -632,6 +640,19 @@ function setupEventListeners() {
     });
     initVeerDetect();
     initVeerRpzPhotos();
+    [['veerWallInput', 'veerWallGroup', 'veerWallError', 'veerBoxInput'],
+     ['veerRpzWallInput', 'veerRpzWallGroup', 'veerRpzWallError', 'potovarkaItemInput']]
+        .forEach(([id, grp, err, next]) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener('input', () => setVeerFieldError(grp, err, ''));
+            el.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (el.value.trim()) document.getElementById(next).focus();
+                }
+            });
+        });
 
     // --- ОБРАБОТЧИКИ ДЛЯ ЗОНЫ ПОЗАКАЗНАЯ ---
     const byOrderBoxInput = document.getElementById('byOrderBoxInput');
@@ -1798,6 +1819,11 @@ function submitVeerDetection() {
     if (document.getElementById('veerItemInput').value.trim()) addVeerItem();
 
     let ok = true;
+    const wallVal = document.getElementById('veerWallInput').value.trim();
+    if (!wallVal) {
+        setVeerFieldError('veerWallGroup', 'veerWallError', 'Укажите номер стены сортировки');
+        ok = false;
+    }
     if (!boxVal && veerItems.length === 0) {
         const msg = 'Укажите короб/ГМ или ШК товара';
         setVeerFieldError('veerBoxGroup', 'veerBoxError', msg);
@@ -1826,6 +1852,7 @@ function submitVeerDetection() {
         employeeName: currentUser.name,
         employeeShift: currentUser.shift || '',
         boxCode: boxVal,
+        wallNumber: wallVal,
         reasons: veerSelectedReasons.join(', '),
         comment: document.getElementById('veerCommentInput').value.trim().replace(/\s+/g, ' '),
         itemsJson: JSON.stringify(veerItems),
@@ -1898,6 +1925,13 @@ function submitRecord(actionName, isConfirmed = false) {
             return;
         }
     } else if (isPotovarkaFlow()) {
+        if (isVeerRpz() && !document.getElementById('veerRpzWallInput').value.trim()) {
+            playSound('error');
+            setVeerFieldError('veerRpzWallGroup', 'veerRpzWallError', 'Укажите номер стены сортировки');
+            updateStatus('Укажите номер стены сортировки!', 'error');
+            document.getElementById('veerRpzWallInput').focus();
+            return;
+        }
         if (!validatePotovarkaInputs()) {
             playSound('error');
             updateStatus('Данные введены некорректно!', 'error');
@@ -2196,6 +2230,7 @@ function submitRecord(actionName, isConfirmed = false) {
             if (veerRpz) {
                 payload.action = 'addVeerRpz';
                 payload.photosJson = JSON.stringify(veerRpzPhotos);
+                payload.wallNumber = document.getElementById('veerRpzWallInput').value.trim();
                 if (veerRpzPhotos.length) updateStatus('Отправка фото и данных...', 'loading');
             }
 

@@ -193,6 +193,19 @@
                     <!-- РЕЖИМ ПОТОВАРКА (ШК товара + Короб) -->
                     <!-- ============================================== -->
                     <div class="potovarka-only">
+                        <!-- Номер стены сортировки (только РПЗ веерка) -->
+                        <div class="veer-rpz-field">
+                            <!-- Номер стены сортировки -->
+                            <div class="input-group" id="veerRpzWallGroup">
+                                <label for="veerRpzWallInput">Номер стены сортировки <span class="veer-required">*</span></label>
+                                <div class="input-wrapper">
+                                    <input type="text" id="veerRpzWallInput" placeholder="Введите номер стены" autocomplete="off" maxlength="30">
+                                    <button type="button" class="clear-btn">&times;</button>
+                                </div>
+                                <div id="veerRpzWallError" class="error-message"></div>
+                            </div>
+
+                        </div>
                         <!-- Поле: ШК товара -->
                         <div class="input-group barcode-group" id="potovarkaItemGroup">
                             <label for="potovarkaItemInput">Штрих-код товара</label>
@@ -380,6 +393,16 @@
                         <!-- ========== ВЫЯВЛЕНИЕ ПРОБЛЕМ ========== -->
                         <div class="veer-detect-only">
                             <p class="step-subtitle">Укажите короб/ГМ или товар, причину и приложите фото</p>
+
+                            <!-- Номер стены сортировки -->
+                            <div class="input-group" id="veerWallGroup">
+                                <label for="veerWallInput">Номер стены сортировки <span class="veer-required">*</span></label>
+                                <div class="input-wrapper">
+                                    <input type="text" id="veerWallInput" placeholder="Введите номер стены" autocomplete="off" maxlength="30">
+                                    <button type="button" class="clear-btn">&times;</button>
+                                </div>
+                                <div id="veerWallError" class="error-message"></div>
+                            </div>
 
                             <!-- Короб -->
                             <div class="input-group" id="veerBoxGroup">

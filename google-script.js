@@ -238,14 +238,15 @@ var VEER_HEADERS = [
   "Смена",              // F
   "ФИО сотрудника",     // G
   "Под-зона",           // H  Выявление проблем / РПЗ веерка
-  "Короб / ГМ",         // I
-  "Проблема",           // J
-  "Комментарий",        // K  (необязательное уточнение к проблеме)
-  "ШК товаров",         // L
-  "Кол-во товаров",     // M
-  "Фото",               // N
-  "Решение",            // O  (только РПЗ веерка)
-  "Статус"              // P
+  "Стена сортировки",   // I
+  "Короб / ГМ",         // J
+  "Проблема",           // K
+  "Комментарий",        // L  (необязательное уточнение к проблеме)
+  "ШК товаров",         // M
+  "Кол-во товаров",     // N
+  "Фото",               // O
+  "Решение",            // P  (только РПЗ веерка)
+  "Статус"              // Q
 ];
 
 // Причины для «Выявление проблем» — столбец E листа Config (редактируется вручную)
@@ -324,6 +325,13 @@ function getVeerSheet(ss) {
   if (String(sheet.getRange(1, 11).getValue()).trim() === "ШК товаров") {
     sheet.insertColumnBefore(11);
     sheet.getRange(1, 11).setValue("Комментарий");
+  }
+
+  // Миграция v4: добавляем «Стена сортировки» (I) после «Под-зона»
+  if (String(sheet.getRange(1, 8).getValue()).trim() === "Под-зона" &&
+      String(sheet.getRange(1, 9).getValue()).trim() === "Короб / ГМ") {
+    sheet.insertColumnBefore(9);
+    sheet.getRange(1, 9).setValue("Стена сортировки");
     sheet.getRange(1, 1, 1, VEER_HEADERS.length)
       .setBackground("#7f3eff").setFontColor("#ffffff").setFontWeight("bold");
   }
@@ -349,7 +357,7 @@ function appendVeerRow(ss, meta, p, d) {
   var row = [
     meta.id, meta.date, meta.time, meta.dayNight,
     p.employeeId || "", p.employeeShift || "", p.employeeName || "",
-    d.subzone, d.box || "", d.problem || "", d.comment || "", d.items || "", d.qty || "",
+    d.subzone, String(p.wallNumber || "").trim(), d.box || "", d.problem || "", d.comment || "", d.items || "", d.qty || "",
     d.photos || "", d.action || "", d.status || ""
   ];
   sheet.getRange(sheet.getLastRow() + 1, 1, 1, row.length).setValues([row]);
